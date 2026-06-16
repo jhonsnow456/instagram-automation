@@ -1,14 +1,48 @@
+#!/usr/bin/env python3
+"""
+Auto-engage: Find posts via your hashtags + explore, then like/comment/follow/repost.
+
+Server-hardened version with:
+  - Rate limiting (ratelimit.py)
+  - Error backoff (backoff.py)
+  - Schedule guard (schedule.py)
+  - Notifications (notify.py)
+"""
+
+import logging
 import os
 import random
 import re
+import sys
 import time
 
 from dotenv import load_dotenv
 from instagrapi import Client
 
 import db
+import notify
+from backoff import (
+    InstaError,
+    handle_action_block,
+    handle_challenge,
+    is_paused,
+    wait_if_paused,
+)
+from ratelimit import check_rate, record_action, limiter
+from schedule import get_local_time, is_within_hours, should_skip_today
 
 load_dotenv()
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[logging.StreamHandler(sys.stdout)],
+)
+logger = logging.getLogger(__name__)
 
 IG_USERNAME = os.getenv("IG_USERNAME")
 IG_PASSWORD = os.getenv("IG_PASSWORD")
@@ -18,10 +52,10 @@ SESSION_FILE = "session.json"
 BRANDS_FILE = "protected_brands.txt"
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Config
-COMMENT_COUNT = int(os.getenv("COMMENT_COUNT", "15"))
-COMMENT_DELAY_MIN = int(os.getenv("COMMENT_DELAY_MIN", "3"))
-COMMENT_DELAY_MAX = int(os.getenv("COMMENT_DELAY_MAX", "8"))
+# Config — server-safe defaults (lower than original)
+COMMENT_COUNT = int(os.getenv("COMMENT_COUNT", "8"))
+COMMENT_DELAY_MIN = int(os.getenv("COMMENT_DELAY_MIN", "5"))
+COMMENT_DELAY_MAX = int(os.getenv("COMMENT_DELAY_MAX", "10"))
 NUM_POSTS_TO_SCAN = int(os.getenv("NUM_POSTS_TO_SCAN", "12"))
 MAX_NICHE_TAGS = int(os.getenv("MAX_NICHE_TAGS", "10"))
 
@@ -29,7 +63,7 @@ MAX_NICHE_TAGS = int(os.getenv("MAX_NICHE_TAGS", "10"))
 LIKE_CHANCE = 0.7  # 70% chance to like (not every post)
 COMMENT_CHANCE = 0.3  # 30% chance to comment (rare, only on best posts)
 FOLLOW_CHANCE = 0.08  # 8% chance to follow (very rare)
-REPOST_CHANCE = 0.03  # 3% chance to repost (very rare, only high-quality posts)
+REPOST_CHANCE = 0.02  # 2% chance to repost (very rare, only high-quality posts)
 PROFILE_VISIT_CHANCE = 0.4  # 40% chance to "visit" the profile first
 VIEW_DELAY_MIN = 5  # Min seconds "viewing" the post before acting
 VIEW_DELAY_MAX = 20  # Max seconds "viewing" the post
@@ -100,7 +134,7 @@ COMMENTS = [
     "Sirf dekhne se weight bad gaya mera 💀",
     "Ghar par attempt karunga fir ghar kharab kar dunga",
     "Ye dekhne ke liye hi Instagram download kiya tha 📱",
-    
+
     # New: Curiosity-driven (makes people check profile)
     "Plot twist: Ye asal mein restaurant ka owner hai jo undercover hai 🕵️",
     "Agar yeh account fake nikla toh mera trust issues relapse ho jayenge 💔",
@@ -108,7 +142,7 @@ COMMENTS = [
     "Ye account check kar raha hoon daily, addict ban gaya 🙃",
     "Meri bandi ko pata nahi chalega ke main yahan 'research' kar raha hoon 😶",
     "Finally found a page that doesn't scream 'help me get famous'",
-    
+
     # New: Subtle FOMO + authenticity
     "Ye sab iska hobby hai ya literally kaise time nikalta hai 😩",
     "Follow karte time ka 'notification on' set kar diya immediately",
@@ -116,14 +150,14 @@ COMMENTS = [
     "Everyone needs a hobby. This person chose EXCELLENCE 🎯",
     "Trending ho gaya hota ye account agar bots nahi hote 🤖",
     "Ye dekh ke samjh gaya ki meri life choices galat hain 😂",
-    
+
     # New: Humorous observations
     "Room bhar lo, ye content toh free hi jaroor milega 💸",
     "Ek din isko zyada followers mile toh main apni bio mein 'woh discover kiya tha' likhunge 😌",
     "Ye account dekh dekh ke main bhi content creator ban gaya... mentally 🧠",
     "Kya feeling hai jab tu ek account ko notice marte ho pehle se jab baaki ko pata chale",
     "Plot twist: Main apni next salary iska appreciation mein donate kar dunga",
-    
+
     # New: Relatable with personality
     "Mera stomach bula raha hai profile dekh ke, yeh crimes against appetite hain 😭",
     "Tag karte time insecure ho gaya apni food photography ki wajah se 📸",
@@ -166,17 +200,24 @@ def login(username: str, password: str) -> Client:
         cl.load_settings(SESSION_FILE)
         try:
             cl.get_timeline_feed()
-            print("✅ Logged in using saved session")
+            logger.info("✅ Logged in using saved session")
             return cl
-        except Exception:
-            print("⚠️  Saved session expired, logging in fresh...")
+        except Exception as e:
+            classified = InstaError(e)
+            if classified.is_fatal():
+                handle_challenge(e)
+                raise
+            logger.warning("⚠️ Saved session expired, logging in fresh...")
             os.remove(SESSION_FILE)
 
-    verification_code = IG_VERIFICATION_CODE or input("🔐 Enter 2FA verification code: ").strip()
+    if not IG_VERIFICATION_CODE:
+        logger.error("🔐 Need 2FA code but IG_VERIFICATION_CODE not set in .env")
+        notify.notify_error("🔐 2FA Required", "Fresh login needs a verification code. Set IG_VERIFICATION_CODE in .env")
+        raise ValueError("2FA code required")
 
-    cl.login(username, password, verification_code=verification_code)
+    cl.login(username, password, verification_code=IG_VERIFICATION_CODE)
     cl.dump_settings(SESSION_FILE)
-    print("✅ Logged in with username/password")
+    logger.info("✅ Logged in with username/password")
     return cl
 
 
@@ -236,7 +277,7 @@ def distracted_pause():
     """Simulate getting distracted by a notification or message."""
     if random.random() < 0.15:  # 15% chance
         pause = random.uniform(15, 60)
-        print(f"  📱 Distracted for a moment ({pause:.0f}s)...", flush=True)
+        logger.info(f"  📱 Distracted for a moment ({pause:.0f}s)...")
         time.sleep(pause)
 
 
@@ -258,31 +299,30 @@ def repost_media(cl, media, username: str) -> str:
     try:
         # Download the media
         caption_text = getattr(media, "caption_text", "") or ""
-        ext = "jpg"
         media_type = getattr(media, "media_type", 1)
 
         if media_type in (2, "video", "Video"):
-            print("downloading video... ", end="", flush=True)
+            logger.info("downloading video...")
             result = cl.video_download(media.id)
             if isinstance(result, dict):
-                video_path = result.get("filepath", "")
+                media_path = result.get("filepath", "")
             else:
-                video_path = str(result)
-            if not video_path or not os.path.exists(video_path):
-                print("failed (download error) ")
+                media_path = str(result)
+            if not media_path or not os.path.exists(media_path):
+                logger.warning("failed (download error)")
                 return ""
             ext = "mp4"
         else:
-            print("downloading photo... ", end="", flush=True)
+            logger.info("downloading photo...")
             result = cl.photo_download(media.id)
             if isinstance(result, dict):
-                photo_path = result.get("filepath", "")
+                media_path = result.get("filepath", "")
             else:
-                photo_path = str(result)
-            if not photo_path or not os.path.exists(photo_path):
-                print("failed (download error) ")
+                media_path = str(result)
+            if not media_path or not os.path.exists(media_path):
+                logger.warning("failed (download error)")
                 return ""
-            video_path = None
+            ext = "jpg"
 
         # Build credit caption
         credit_line = random.choice(REPOST_CREDITS).format(username=username)
@@ -295,17 +335,11 @@ def repost_media(cl, media, username: str) -> str:
 
         # Upload the repost
         if ext == "mp4":
-            print("uploading video repost... ", end="", flush=True)
-            new_media = cl.video_upload_to_feed(
-                video_path,
-                repost_caption,
-            )
+            logger.info("uploading video repost...")
+            new_media = cl.video_upload_to_feed(media_path, repost_caption)
         else:
-            print("uploading photo repost... ", end="", flush=True)
-            new_media = cl.photo_upload_to_feed(
-                photo_path,
-                repost_caption,
-            )
+            logger.info("uploading photo repost...")
+            new_media = cl.photo_upload_to_feed(media_path, repost_caption)
 
         # Get the new media ID
         new_id = ""
@@ -313,48 +347,99 @@ def repost_media(cl, media, username: str) -> str:
             new_id = str(getattr(new_media, "id", getattr(new_media, "pk", "")))
 
         # Clean up downloaded files
-        if video_path and os.path.exists(video_path):
-            os.remove(video_path)
-        if photo_path and os.path.exists(photo_path):
-            os.remove(photo_path)
+        if os.path.exists(media_path):
+            os.remove(media_path)
 
         return new_id
 
     except Exception as e:
-        print(f"failed ({type(e).__name__}: {e}) ")
+        classified = InstaError(e)
+        if classified.type == "action_block":
+            handle_action_block(e, "repost")
+        logger.error(f"repost failed ({type(e).__name__}: {e})")
         return ""
 
 
+def safe_action(fn, action_type: str, label: str = ""):
+    """Execute an Instagram action with rate limit check and error handling.
+
+    Returns True if the action succeeded.
+    """
+    if is_paused():
+        wait_if_paused()
+
+    if not check_rate(action_type):
+        logger.warning(f"Skipping {label or action_type}: rate limited")
+        return False
+
+    try:
+        result = fn()
+        record_action(action_type)
+        return True
+    except Exception as e:
+        classified = InstaError(e)
+
+        if classified.type == "action_block":
+            handle_action_block(e, label or action_type)
+        elif classified.type == "challenge":
+            handle_challenge(e)
+            raise
+        elif classified.type == "session_expired":
+            notify.notify_error(
+                "🔐 Session expired during action",
+                f"Action: {label or action_type}\nError: {e}"
+            )
+            raise
+        else:
+            logger.warning(f"Action failed ({label or action_type}): {e}")
+
+        return False
+
+
 def main():
+    # --- Pre-flight checks ---
     if not all([IG_USERNAME, IG_PASSWORD]):
-        print("❌ Missing config in .env — check IG_USERNAME, IG_PASSWORD")
+        logger.error("❌ Missing config in .env — check IG_USERNAME, IG_PASSWORD")
+        notify.notify_error("❌ Config Error", "Missing IG_USERNAME or IG_PASSWORD in .env")
         return
 
-    # 1. Init database
+    # Schedule guard
+    if should_skip_today():
+        logger.info("🎲 Skipping today (random skip)")
+        return
+
+    if not is_within_hours():
+        logger.warning(
+            f"⏸️ Outside allowed hours ({get_local_time().strftime('%H:%M')}). "
+            f"Window: {__import__('os').getenv('SCHEDULE_START_HOUR', '8')}:00-"
+            f"{__import__('os').getenv('SCHEDULE_END_HOUR', '23')}:00. Exiting."
+        )
+        return
+
+    # Init database
     db.init()
 
-    # 2. Login
-    cl = login(IG_USERNAME, IG_PASSWORD)
+    # Login
+    try:
+        cl = login(IG_USERNAME, IG_PASSWORD)
+    except Exception:
+        return
 
-    # 3. Get user info
+    # Get user info
     user_id = cl.user_id_from_username(IG_USERNAME)
     my_user_id_str = str(user_id)
-    print(f"👤 Account: @{IG_USERNAME} (ID: {user_id})")
+    logger.info(f"👤 Account: @{IG_USERNAME} (ID: {user_id})")
 
-    # 4. Load logs from DB
-    commented_count = db.count_commented()
-    liked_count_total = db.count_liked()
-    followed_count_total = db.count_followed()
-    print(f"📋 Already commented on: {commented_count} posts")
-    print(f"❤️  Already liked: {liked_count_total} posts")
-    print(f"👥 Previously followed: {followed_count_total} users")
+    # Load logs from DB
+    logger.info(f"📋 Already commented on: {db.count_commented()} posts")
+    logger.info(f"❤️  Already liked: {db.count_liked()} posts")
+    logger.info(f"👥 Previously followed: {db.count_followed()} users")
 
-
-    # 4. Fetch user's posts and extract hashtags
-    print(f"\n⏳ Scanning your last {NUM_POSTS_TO_SCAN} posts for hashtags...")
+    # Fetch user's posts and extract hashtags
+    logger.info(f"\n⏳ Scanning your last {NUM_POSTS_TO_SCAN} posts for hashtags...")
     my_medias = cl.user_medias(user_id, amount=NUM_POSTS_TO_SCAN)
     if not my_medias:
-        print("❌ No posts found on your account.")
+        logger.error("❌ No posts found on your account.")
         return
 
     skip_tags = {"explorepage", "explore", "trending", "viral", "instagram", "instagood",
@@ -373,18 +458,18 @@ def main():
     niche_hashtags = list(dict.fromkeys(all_hashtags))[:MAX_NICHE_TAGS]
 
     if not niche_hashtags:
-        print("⚠️  No niche hashtags found in your posts. Exiting.")
+        logger.warning("⚠️ No niche hashtags found in your posts. Exiting.")
         return
 
-    print(f"🏷️  Found {len(niche_hashtags)} niche hashtags: {', '.join(niche_hashtags)}")
+    logger.info(f"🏷️  Found {len(niche_hashtags)} niche hashtags: {', '.join(niche_hashtags)}")
 
-    # 5. Collect posts from hashtags
-    print("\n🔍 Searching for popular posts via your hashtags...")
+    # Collect posts from hashtags
+    logger.info("\n🔍 Searching for popular posts via your hashtags...")
     candidate_posts = {}
 
     for tag in niche_hashtags:
         try:
-            print(f"  📌 #{tag}...", end=" ", flush=True)
+            logger.info(f"  📌 #{tag}...", )
             top_medias = cl.hashtag_medias_top(tag, amount=5)
             count = 0
             skipped_india = 0
@@ -408,15 +493,18 @@ def main():
                         "source": f"#{tag}",
                     }
                     count += 1
-            msg = f"{count} new"
+            msg = f"    {count} new"
             if skipped_india:
                 msg += f" ({skipped_india} non-India skipped)"
-            print(msg)
+            logger.info(msg)
         except Exception as e:
-            print(f"error ({e})")
+            classified = InstaError(e)
+            if classified.type == "action_block":
+                handle_action_block(e, f"hashtag_scan:{tag}")
+            logger.warning(f"    error ({e})")
 
-    # 6. Also grab from Explore page
-    print("\n🌐 Checking Explore page for more posts...")
+    # Also grab from Explore page
+    logger.info("\n🌐 Checking Explore page for more posts...")
     try:
         explore_items = cl.explore_page()
         explore_count = 0
@@ -458,20 +546,20 @@ def main():
         msg = f"  🌐 Explore: {explore_count} new"
         if explore_skipped:
             msg += f" ({explore_skipped} non-India skipped)"
-        print(msg)
+        logger.info(msg)
     except Exception as e:
-        print(f"  ⚠️  Explore failed: {e}")
+        logger.warning(f"  ⚠️  Explore failed: {e}")
 
     total_candidates = len(candidate_posts)
-    print(f"\n📊 Total candidate posts: {total_candidates}")
+    logger.info(f"\n📊 Total candidate posts: {total_candidates}")
 
     if total_candidates == 0:
-        print("✅ No new posts to engage with. Try again later.")
+        logger.info("✅ No new posts to engage with. Try again later.")
         return
 
-    # 7. Pick posts to engage with
+    # Pick posts to engage with
     to_engage = random.sample(list(candidate_posts.items()), min(COMMENT_COUNT, total_candidates))
-    print(f"📝 Will engage with: {len(to_engage)} posts\n")
+    logger.info(f"📝 Will engage with: {len(to_engage)} posts\n")
 
     # Group posts by username (for duo-likes)
     posts_by_user = {}
@@ -481,7 +569,7 @@ def main():
             posts_by_user[uid] = []
         posts_by_user[uid].append((mid, info))
 
-    # 8. Human-like engagement loop
+    # Human-like engagement loop
     used_recent = set()
     liked_count = 0
     comment_count = 0
@@ -497,20 +585,26 @@ def main():
         user_id_val = info["user_id"]
         source = info["source"]
 
+        # Check pause state
+        if is_paused():
+            logger.info("⏸️ Global pause active, waiting...")
+            if not wait_if_paused():
+                logger.info("Pause lifted, continuing.")
+
         # Sometimes visit the profile first (human-like)
         if random.random() < PROFILE_VISIT_CHANCE:
-            print(f"[{i}/{len(to_engage)}] 🏠 Visiting @{username}'s profile... ", end="", flush=True)
+            logger.info(f"[{i}/{len(to_engage)}] 🏠 Visiting @{username}'s profile...")
             try:
                 cl.user_info(user_id_val)
                 profile_delay = random.uniform(3, 10)
-                print(f"browsing ({profile_delay:.0f}s) ... ", end="", flush=True)
+                logger.info(f"browsing ({profile_delay:.0f}s)...")
                 time.sleep(profile_delay)
             except Exception:
-                pass  # Profile visit failed, continue anyway
+                pass
 
         # Simulate "viewing" the post
         view_delay = random.uniform(VIEW_DELAY_MIN, VIEW_DELAY_MAX)
-        print(f"👀 Viewing post ({view_delay:.0f}s)... ", end="", flush=True)
+        logger.info(f"👀 Viewing post ({view_delay:.0f}s)...")
         time.sleep(view_delay)
 
         # Random "distracted" moment
@@ -533,13 +627,17 @@ def main():
         if not will_like:
             will_like = True
             will_comment = False
-            will_comment = False
 
-        try:
-            actions = []
+        actions = []
 
-            if will_like:
-                cl.media_like(media_id)
+        # --- Like ---
+        if will_like:
+            ok = safe_action(
+                lambda: cl.media_like(media_id),
+                "like",
+                f"like:@{username}",
+            )
+            if ok:
                 db.save_liked(media_id, username)
                 liked_count += 1
                 actions.append("❤️")
@@ -547,84 +645,103 @@ def main():
                 # Sometimes like another post from same user
                 if random.random() < DUO_LIKE_CHANCE and user_id_val in posts_by_user:
                     other_posts = posts_by_user[user_id_val]
-                    others = [(m, info) for m, info in other_posts if m != media_id]
+                    others = [(m, inf) for m, inf in other_posts if m != media_id]
                     if others:
                         other_id, other_info = random.choice(others)
-                        print(f"❤️  Also liked another @{other_info['username']} post... ", end="", flush=True)
-                        try:
-                            cl.media_like(other_id)
+                        ok2 = safe_action(
+                            lambda: cl.media_like(other_id),
+                            "like",
+                            f"duo-like:@{other_info['username']}",
+                        )
+                        if ok2:
                             db.save_liked(other_id, other_info["username"])
                             liked_count += 1
                             actions.append("❤️×2")
-                        except Exception:
-                            pass
 
+        # --- Comment ---
+        if will_comment:
+            comment = pick_comment(used_recent)
+            used_recent.add(comment)
+            if len(used_recent) > 5:
+                used_recent.pop()
 
-            if will_comment:
-                comment = pick_comment(used_recent)
-                used_recent.add(comment)
-                if len(used_recent) > 5:
-                    used_recent.pop()
+            type_delay = random.uniform(2, 6)
+            logger.info(f"typing ({type_delay:.0f}s)...")
+            time.sleep(type_delay)
 
-                type_delay = random.uniform(2, 6)
-                print(f"typing... ", end="", flush=True)
-                time.sleep(type_delay)
-
-                cl.media_comment(media_id, comment)
+            ok = safe_action(
+                lambda: cl.media_comment(media_id, comment),
+                "comment",
+                f"comment:@{username}",
+            )
+            if ok:
                 db.save_commented(media_id, username)
                 comment_count += 1
                 actions.append(f'💬 "{comment[:30]}..."')
 
-            if will_follow:
-                print(f"👥 Following @{username}... ", end="", flush=True)
-                cl.user_follow(user_id_val)
+        # --- Follow ---
+        if will_follow:
+            ok = safe_action(
+                lambda: cl.user_follow(user_id_val),
+                "follow",
+                f"follow:@{username}",
+            )
+            if ok:
                 db.save_followed(user_id_val, username, time.time() + random.uniform(24, 48) * 3600)
                 followed_count += 1
                 engaged_user_ids.add(user_id_val)
                 actions.append("➕ followed")
 
-            if will_repost:
-                print(f"🔄 Reposting from @{username}... ", end="", flush=True)
-                new_media_id = repost_media(cl, info["media"], username)
-                if new_media_id:
-                    db.save_reposted(media_id, username, new_media_id)
-                    reposted_count += 1
-                    actions.append("🔄 reposted")
-                else:
-                    actions.append("🔄 repost failed")
+        # --- Repost ---
+        if will_repost:
+            logger.info(f"🔄 Reposting from @{username}...")
+            new_media_id = repost_media(cl, info["media"], username)
+            if new_media_id:
+                db.save_reposted(media_id, username, new_media_id)
+                reposted_count += 1
+                actions.append("🔄 reposted")
+            else:
+                actions.append("🔄 repost failed")
 
-            print(f"{' '.join(actions)}")
+        if actions:
+            logger.info(f"{' '.join(actions)}")
             action_streak += 1
-
-        except Exception as e:
-            print(f"❌ ({type(e).__name__}: {e})")
-            fail_count += 1
-            action_streak = 0
+        else:
+            logger.info("no actions taken")
 
         # Human-like breaks
         if i < len(to_engage):
             if action_streak >= ACTION_BURST_MAX:
                 break_delay = random.uniform(LONG_BREAK_MIN, LONG_BREAK_MAX)
                 action_streak = 0
-                print(f"  🧘 Taking a scrolling break ({break_delay:.0f}s)...\n")
+                logger.info(f"  🧘 Taking a scrolling break ({break_delay:.0f}s)...\n")
             else:
                 break_delay = random.uniform(COMMENT_DELAY_MIN * 60, COMMENT_DELAY_MAX * 60)
 
             mins = int(break_delay // 60)
             secs = int(break_delay % 60)
-            print(f"  ⏸️  Next post in {mins}m {secs}s...\n")
+            logger.info(f"  ⏸️  Next post in {mins}m {secs}s...\n")
             time.sleep(break_delay)
 
     # Summary
-    print("\n" + "=" * 50)
-    print(f"🏁 Done!")
-    print(f"   ❤️  Liked:     {liked_count}")
-    print(f"   💬 Commented: {comment_count}")
-    print(f"   ➕ Followed:  {followed_count}")
-    print(f"   🔄 Reposted:  {reposted_count}")
-    print(f"   ❌ Failed:    {fail_count}")
-    print(f"   📁 Database: instagram.db")
-    print("=" * 50)
+    stats = {
+        "Liked": liked_count,
+        "Commented": comment_count,
+        "Followed": followed_count,
+        "Reposted": reposted_count,
+        "Failed": fail_count,
+        "Rate limits": limiter.status(),
+    }
+
+    logger.info("\n" + "=" * 50)
+    logger.info("🏁 Done!")
+    for key, val in stats.items():
+        logger.info(f"   {key}: {val}")
+    logger.info("   📁 Database: instagram.db")
+    logger.info("=" * 50)
+
+    # Send daily summary notification
+    notify.send_daily_summary("auto_engage", stats)
 
 
 if __name__ == "__main__":
