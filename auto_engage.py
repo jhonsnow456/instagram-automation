@@ -36,39 +36,68 @@ LONG_BREAK_MAX = 90  # Max seconds for a "scrolling break"
 # Natural Hinglish comments — no self-promo, varied style
 # Short, genuine reactions that look like real humans wrote them
 COMMENTS = [
-    # Very short (1-4 words)
-    "Kya baat hai!",
-    "Bahut badhiya 🔥",
+    # Very short & punchy
+    "Kya baat hai! 🔥",
+    "Bahut badhiya yaar",
     "Ek number 👌",
     "Zabardast!",
     "Sach mein kamaal",
-    "Bohot accha",
-    "Love this 🔥",
-    "Yeh toh solid hai",
-    "Incredible",
-    "Next level 🔥",
+    "Bhaiiii 🤤",
+    "This is IT 🔥",
+    "Solid solid",
+    "No words bro",
+    "Craving intensifies 😭",
 
-    # Medium, natural Hinglish
-    "Yeh dekh ke bhook lag gayi 🍛",
-    "Must try this kabhi!",
-    "Kya shot hai yaar 📸",
-    "Hidden gem nikala yeh toh",
-    "Sach mein worth it lag raha hai",
-    "Yeh wala save kar liya ✨",
-    "Aise hi content drop karte raho",
-    "Bahut accha laga yeh dekh ke",
-    "Plan bana raha hoon visit ka 😄",
-    "Kya vibe hai yahan 🔥",
-    "Maza aa gaya content dekh ke",
-    "Respect for this kind of work 🙏",
-    "Yeh spot toh next level lagta hai",
-    "Bhai kya food hai 🤤",
-    "Mumbai/Pune ka best content 🔥",
-    "This is what I follow for 👏",
-    "Kya energy hai bhai 🔥",
-    "Pune ka hidden treasure yeh toh",
-    "Finally koi dikhata hai asli food scene",
-    "Aapka content always on point 👌",
+    # Natural Hinglish - emotional & relatable
+    "Yeh dekh ke bhook lag gayi ab toh 🍛",
+    "Must try karna padega isey",
+    "Kya shot hai yaar! Photography on point 📸",
+    "Yeh kaun sa hidden gem khod laya 😱",
+    "Arre kya baat hai, sach mein worth it lagta hai",
+    "Bookmark kar liya, baad mein visit must 📍",
+    "Aise hi content drop karo toh life ban jayegi",
+    "Nahi dekhta hoon aaj kal aise content kisi ne",
+    "Itne din se search kar raha tha aise place ka 🙌",
+    "Yeh kaun sa vibe hai yahan, muje bhi le chalo 😭",
+    "Maza aa gaya bhai, content alag level ka",
+    "This kinda dedication respect karni padti hai 🙏",
+    "Lagta nahi ye Mumbai/Pune mein hai? Confirms kar",
+    "Ab samjh aa gaya kyun yahan ka hype hai itna",
+    "Bhai kya food hai, taste toh nahi aaya par 👅",
+    "Yeh channel follow karna zaroori hogaya ab toh",
+    "Kya effort hai content mein, salaam 👏",
+    "Pune ka asal treasure yeh nikla 💎",
+    "Finally!! Koi toh dikha jo REAL food dikhata hai",
+    "Aapka content consistency dekh ke inspire hota hoon",
+    
+    # Conversational & engaging
+    "Yaar isme kya special hai? 🤔 ...oh wait, SABH KUCH",
+    "Ghar par aise banao toh wife ki fataak jayegi 😂",
+    "Mere budget ka nahi lol pero bookmark kar liya",
+    "Next weekend spoilt ho gaya ab isey 😑",
+    "This is the kinda content I open Instagram for 💯",
+    "Tag kar diya apne saath jaane wale ko 👀",
+    "Isko influencer kyu nahi dekha pehle 😭",
+    "Seriously kitna authentic hai ye page",
+    "Ab tak 50 baar dekh chuka hoon, still craving 🤤",
+    "Tell me I'm not the only one coming back to this",
+    
+    # Specific & detailed
+    "Yeh plating toh michelin restaurant ka level hai 🍽️",
+    "Spice levels toh thik lagti hain, notes add kar diya",
+    "Photography ka angle perfect hai, iska secrets kya?",
+    "Portion dekhke samjh aa gaya value for money real hai",
+    "Ye jab tak kholo nahi toh list incomplete hai mere",
+    "Owner ka passion dikhta hai har cheez mein 👌",
+    "Taste testers ho gaye hain toh bias bolo na 😄",
+    "Ye video dekh ke career badal doon? (serious question)",
+    
+    # Self-deprecating & humorous
+    "Ab apne meri diet plan barbaad kar di 😤",
+    "Sirf dekhne se weight bad gaya mera 💀",
+    "Ghar par attempt karunga fir ghar kharab kar dunga",
+    "Ye dekhne ke liye hi Instagram download kiya tha 📱",
+    "Ye comment likhte likhte mera paisa khoch ho gaya 😅",
 ]
 
 # India/Pune location keywords to filter relevant posts
@@ -221,17 +250,23 @@ def main():
         print("❌ No posts found on your account.")
         return
 
-    all_hashtags = set()
-    for media in my_medias:
-        caption = getattr(media, "caption_text", "") or ""
-        tags = extract_hashtags(caption)
-        all_hashtags.update(tags)
-
     # Filter out very common/generic hashtags
     skip_tags = {"explorepage", "explore", "trending", "viral", "instagram", "instagood",
                  "photooftheday", "like", "follow", "love", "reels", "reelsinstagram",
                  "fyp", "foryou", "foryoupage"}
-    niche_hashtags = sorted(all_hashtags - skip_tags)[:MAX_NICHE_TAGS]
+
+    all_hashtags = []
+    for media in my_medias:
+        caption = getattr(media, "caption_text", "") or ""
+        tags = extract_hashtags(caption)
+        # Pick one random hashtag per post for variety
+        filtered = [t for t in tags if t not in skip_tags]
+        if filtered:
+            picked = random.choice(filtered)
+            all_hashtags.append(picked)
+
+    # Deduplicate but limit to MAX_NICHE_TAGS
+    niche_hashtags = list(dict.fromkeys(all_hashtags))[:MAX_NICHE_TAGS]
 
     if not niche_hashtags:
         print("⚠️  No niche hashtags found in your posts. Exiting.")
