@@ -181,6 +181,13 @@ def count_messaged() -> int:
         return conn.execute("SELECT COUNT(*) FROM messaged_users").fetchone()[0]
 
 
+def get_all_messaged_ids() -> set:
+    """Get all messaged user IDs as a set (for fast lookups)."""
+    with _connect() as conn:
+        rows = conn.execute("SELECT user_id FROM messaged_users").fetchall()
+        return set(str(r[0]) for r in rows)
+
+
 
 # --- Follow-back tracking ---
 

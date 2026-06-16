@@ -128,7 +128,8 @@ def main():
 
     # 6. Load skip list and already-messaged
     skip_list = load_skip_accounts()
-    messaged_count = db.count_messaged()
+    already_messaged = db.get_all_messaged_ids()  # Load all at once (single query)
+    messaged_count = len(already_messaged)
     print(f"🚫 Skip list: {len(skip_list)} accounts")
     print(f"📋 Already messaged: {messaged_count} users\n")
 
@@ -154,7 +155,7 @@ def main():
 
         to_message = [
             u for u in likers
-            if not db.has_messaged(str(u.pk)) and u.username.lower() not in skip_list
+            if str(u.pk) not in already_messaged and u.username.lower() not in skip_list
         ]
         skipped = len(likers) - len(to_message)
         print(f"📤 Will message: {len(to_message)} (skipped {skipped})\n")
