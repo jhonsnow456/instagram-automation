@@ -11,11 +11,11 @@ from src.config import PROJECT_ROOT
 
 # ── File paths ──
 
-SESSION_FILE = str(PROJECT_ROOT / "session.json")
-DB_FILE = str(PROJECT_ROOT / "instagram.db")
+SESSION_FILE = str(PROJECT_ROOT / "data" / "session.json")
+DB_FILE = str(PROJECT_ROOT / "data" / "instagram.db")
 SKIP_FILE = str(PROJECT_ROOT / "config" / "skip_accounts.txt")
 BRANDS_FILE = str(PROJECT_ROOT / "config" / "protected_brands.txt")
-REPOST_DIR = str(PROJECT_ROOT / "_reposts_tmp")
+REPOST_DIR = str(PROJECT_ROOT / "data" / "_reposts_tmp")
 DATA_DIR = str(PROJECT_ROOT / "data")
 
 
