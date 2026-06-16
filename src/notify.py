@@ -6,45 +6,18 @@ Supports:
   - Telegram bot messages
   - Console fallback (for local dev)
 
-Configure in .env:
-  NOTIFY_EMAIL_TO=you@example.com
-  NOTIFY_EMAIL_FROM=alerts@yourdomain.com
-  NOTIFY_EMAIL_SMTP=smtp.gmail.com
-  NOTIFY_EMAIL_PORT=587
-  NOTIFY_EMAIL_USER=alerts@yourdomain.com
-  NOTIFY_EMAIL_PASS=your-app-password
-
-  NOTIFY_TELEGRAM_BOT_TOKEN=123456:ABC-DEF...
-  NOTIFY_TELEGRAM_CHAT_ID=-1001234567890
+Configure in .env (via src.config).
 """
 
-import os
-import smtplib
 import logging
+import smtplib
 from datetime import datetime
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
+from src.config import settings
+
 logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# Config
-# ---------------------------------------------------------------------------
-
-EMAIL_TO = os.getenv("NOTIFY_EMAIL_TO", "")
-EMAIL_FROM = os.getenv("NOTIFY_EMAIL_FROM", EMAIL_TO)
-EMAIL_SMTP = os.getenv("NOTIFY_EMAIL_SMTP", "smtp.gmail.com")
-EMAIL_PORT = int(os.getenv("NOTIFY_EMAIL_PORT", "587"))
-EMAIL_USER = os.getenv("NOTIFY_EMAIL_USER", EMAIL_FROM)
-EMAIL_PASS = os.getenv("NOTIFY_EMAIL_PASS", "")
-
-TG_TOKEN = os.getenv("NOTIFY_TELEGRAM_BOT_TOKEN", "")
-TG_CHAT_ID = os.getenv("NOTIFY_TELEGRAM_CHAT_ID", "")
-
-# Level threshold: only send notifications at or above this level
-# DEBUG=10, INFO=20, WARNING=30, ERROR=40, CRITICAL=50
-MIN_LEVEL = int(os.getenv("NOTIFY_MIN_LEVEL", "30"))  # default: WARNING+
 
 
 # ---------------------------------------------------------------------------
@@ -54,7 +27,7 @@ MIN_LEVEL = int(os.getenv("NOTIFY_MIN_LEVEL", "30"))  # default: WARNING+
 def notify(level: str, title: str, message: str = ""):
     """Send a notification if the level meets the threshold."""
     level_num = getattr(logging, level.upper(), logging.INFO)
-    if level_num < MIN_LEVEL:
+    if level_num < settings.NOTIFY_MIN_LEVEL:
         logger.debug(f"[{level}] {title}: {message}")
         return
 
@@ -96,20 +69,20 @@ def send_daily_summary(script: str, stats: dict):
 # ---------------------------------------------------------------------------
 
 def _send_email(subject: str, body: str):
-    if not all([EMAIL_TO, EMAIL_USER, EMAIL_PASS]):
+    if not all([settings.NOTIFY_EMAIL_TO, settings.NOTIFY_EMAIL_USER, settings.NOTIFY_EMAIL_PASS]):
         return  # Email not configured
 
     msg = MIMEMultipart()
-    msg["From"] = EMAIL_FROM
-    msg["To"] = EMAIL_TO
+    msg["From"] = settings.NOTIFY_EMAIL_FROM
+    msg["To"] = settings.NOTIFY_EMAIL_TO
     msg["Subject"] = f"🤖 InstaBot: {subject}"
     msg.attach(MIMEText(body, "plain"))
 
     try:
-        with smtplib.SMTP(EMAIL_SMTP, EMAIL_PORT) as server:
+        with smtplib.SMTP(settings.NOTIFY_EMAIL_SMTP, settings.NOTIFY_EMAIL_PORT) as server:
             server.starttls()
-            server.login(EMAIL_USER, EMAIL_PASS)
-            server.sendmail(EMAIL_FROM, EMAIL_TO, msg.as_string())
+            server.login(settings.NOTIFY_EMAIL_USER, settings.NOTIFY_EMAIL_PASS)
+            server.sendmail(settings.NOTIFY_EMAIL_FROM, settings.NOTIFY_EMAIL_TO, msg.as_string())
         logger.info(f"Email sent: {subject}")
     except Exception as e:
         logger.error(f"Email failed: {e}")
@@ -120,15 +93,15 @@ def _send_email(subject: str, body: str):
 # ---------------------------------------------------------------------------
 
 def _send_telegram(text: str):
-    if not all([TG_TOKEN, TG_CHAT_ID]):
+    if not all([settings.NOTIFY_TELEGRAM_BOT_TOKEN, settings.NOTIFY_TELEGRAM_CHAT_ID]):
         return  # Telegram not configured
 
     import urllib.request
     import json
 
-    url = f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
+    url = f"https://api.telegram.org/bot{settings.NOTIFY_TELEGRAM_BOT_TOKEN}/sendMessage"
     payload = json.dumps({
-        "chat_id": TG_CHAT_ID,
+        "chat_id": settings.NOTIFY_TELEGRAM_CHAT_ID,
         "text": text,
         "parse_mode": "HTML",
     }).encode()

@@ -7,12 +7,13 @@ import sys
 
 
 SCRIPTS = {
-    "1": ("Auto Engage", "python3 auto_engage.py"),
-    "2": ("DM All Posts", "python3 dm_all_posts.py"),
-    "3": ("DM Likers", "python3 dm_likers.py"),
-    "4": ("Follow Back", "python3 follow_back.py"),
-    "5": ("Follow-up", "python3 followup.py"),
-    "6": ("Run ALL scripts", "ALL"),
+    "1": ("Auto Engage", "python3 -m scripts.auto_engage"),
+    "2": ("DM All Posts", "python3 -m scripts.dm_all_posts"),
+    "3": ("DM Likers", "python3 -m scripts.dm_likers"),
+    "4": ("Follow Back", "python3 -m scripts.follow_back"),
+    "5": ("Follow-up", "python3 -m scripts.followup"),
+    "6": ("Health Check", "python3 -m scripts.health_check"),
+    "7": ("Run ALL scripts", "ALL"),
 }
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -36,7 +37,6 @@ def open_in_new_terminal(command):
 
 
 def main():
-    # Ensure we're in the project dir
     os.chdir(PROJECT_DIR)
 
     while True:
@@ -58,7 +58,6 @@ def main():
             name, cmd = SCRIPTS[s]
 
             if cmd == "ALL":
-                # Launch every script except the ALL entry itself
                 for k, (n, c) in SCRIPTS.items():
                     if c == "ALL":
                         continue

@@ -4,44 +4,29 @@ Dynamic rate limiter for Instagram actions.
 Tracks actions per rolling window and enforces safe hourly/daily limits.
 When limits are approached, automatically increases delays between actions.
 
-Default safe limits (per hour):
-  - Likes:      15
-  - Comments:    4
-  - Follows:     2
-  - Reposts:     1
-
-Configure in .env:
-  RATE_LIKES_PER_HOUR=15
-  RATE_COMMENTS_PER_HOUR=4
-  RATE_FOLLOWS_PER_HOUR=2
-  RATE_REPOSTS_PER_HOUR=1
-  RATE_DAILY_TOTAL=80       # total actions per day
-  RATE_COOLDOWN_FACTOR=2.0  # multiplier for delays when approaching limits
+Configure in .env (via src.config).
 """
 
-import os
 import time
 import logging
 from collections import defaultdict
 
-from notify import notify_warning, notify_error
+from src.notify import notify_warning
+from src.config import settings
 
 logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
 # Config
-# ---------------------------------------------------------------------------
 
-HOURLY_LIMITS = {
-    "like": int(os.getenv("RATE_LIKES_PER_HOUR", "15")),
-    "comment": int(os.getenv("RATE_COMMENTS_PER_HOUR", "4")),
-    "follow": int(os.getenv("RATE_FOLLOWS_PER_HOUR", "2")),
-    "repost": int(os.getenv("RATE_REPOSTS_PER_HOUR", "1")),
-}
-
-DAILY_TOTAL_LIMIT = int(os.getenv("RATE_DAILY_TOTAL", "80"))
-COOLDOWN_FACTOR = float(os.getenv("RATE_COOLDOWN_FACTOR", "2.0"))
+def _hourly_limits() -> dict:
+    return {
+        "like": settings.RATE_LIKES_PER_HOUR,
+        "comment": settings.RATE_COMMENTS_PER_HOUR,
+        "follow": settings.RATE_FOLLOWS_PER_HOUR,
+        "repost": settings.RATE_REPOSTS_PER_HOUR,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -89,19 +74,20 @@ class RateLimiter:
         self._reset_daily_if_needed()
         return self._daily_count
 
-    def can_act(self, action_type: str) -> tuple[bool, str]:
+    def can_act(self, action_type: str) -> tuple:
         """Check if an action is allowed. Returns (allowed, reason)."""
         self._reset_daily_if_needed()
         self._clean_old(action_type)
 
-        limit = HOURLY_LIMITS.get(action_type, 10)
+        limits = _hourly_limits()
+        limit = limits.get(action_type, 10)
         hourly = len(self._hourly_events[action_type])
 
         if hourly >= limit:
             return False, f"Hourly limit for {action_type}: {hourly}/{limit}"
 
-        if self._daily_count >= DAILY_TOTAL_LIMIT:
-            return False, f"Daily total limit reached: {self._daily_count}/{DAILY_TOTAL_LIMIT}"
+        if self._daily_count >= settings.RATE_DAILY_TOTAL:
+            return False, f"Daily total limit reached: {self._daily_count}/{settings.RATE_DAILY_TOTAL}"
 
         if hourly >= limit * 0.8:
             return True, f"Approaching limit: {hourly}/{limit} — use longer delays"
@@ -111,11 +97,12 @@ class RateLimiter:
     def recommended_delay(self, action_type: str, base_delay: float) -> float:
         """Return a delay multiplier based on current rate usage."""
         self._clean_old(action_type)
-        limit = HOURLY_LIMITS.get(action_type, 10)
+        limits = _hourly_limits()
+        limit = limits.get(action_type, 10)
         hourly = len(self._hourly_events[action_type])
 
         if hourly >= limit * 0.8:
-            multiplier = COOLDOWN_FACTOR * (1 + (hourly / limit))
+            multiplier = 2.0 * (1 + (hourly / limit))
             logger.warning(
                 f"Rate cooling: {action_type} at {hourly}/{limit}/hr — "
                 f"delay multiplier {multiplier:.1f}x"
@@ -130,8 +117,9 @@ class RateLimiter:
     def status(self) -> dict:
         """Return current rate limit status."""
         self._reset_daily_if_needed()
-        result = {"daily": f"{self._daily_count}/{DAILY_TOTAL_LIMIT}"}
-        for action_type, limit in HOURLY_LIMITS.items():
+        limits = _hourly_limits()
+        result = {"daily": f"{self._daily_count}/{settings.RATE_DAILY_TOTAL}"}
+        for action_type, limit in limits.items():
             count = self.hourly_count(action_type)
             result[action_type] = f"{count}/{limit}/hr"
         return result

@@ -3,7 +3,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-DB_PATH = Path(__file__).parent / "instagram.db"
+from src.utils import DB_FILE
+
+DB_PATH = Path(DB_FILE)
 
 
 @contextmanager

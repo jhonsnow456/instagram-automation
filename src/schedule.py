@@ -4,15 +4,9 @@ Timezone guard and stochastic scheduling.
 Ensures scripts only run during realistic human hours and adds
 randomness to session timing so patterns can't be detected.
 
-Configure in .env:
-  SCHEDULE_TZ=Asia/Kolkata
-  SCHEDULE_START_HOUR=8      # earliest action time
-  SCHEDULE_END_HOUR=23       # latest action time
-  SCHEDULE_SKIP_CHANCE=0.12  # 12% chance to skip any given day entirely
-  SCHEDULE_SESSION_JITTER=30  # ±30 min random jitter on session start
+Configure in .env (via src.config).
 """
 
-import os
 import random
 import time
 import logging
@@ -22,28 +16,17 @@ try:
     import zoneinfo
     ZoneInfo = zoneinfo.ZoneInfo
 except ImportError:
-    # Python < 3.9 fallback
     from backports.zoneinfo import ZoneInfo  # type: ignore
 
-from notify import notify_info
+from src.notify import notify_info
+from src.config import settings
 
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Config
-# ---------------------------------------------------------------------------
-
-TZ_NAME = os.getenv("SCHEDULE_TZ", "Asia/Kolkata")
-START_HOUR = int(os.getenv("SCHEDULE_START_HOUR", "8"))
-END_HOUR = int(os.getenv("SCHEDULE_END_HOUR", "23"))
-SKIP_CHANCE = float(os.getenv("SCHEDULE_SKIP_CHANCE", "0.12"))
-SESSION_JITTER_MINUTES = int(os.getenv("SCHEDULE_SESSION_JITTER", "30"))
-
-
 def get_local_time() -> datetime:
     """Get current time in the configured timezone."""
-    tz = ZoneInfo(TZ_NAME)
+    tz = ZoneInfo(settings.SCHEDULE_TZ)
     return datetime.now(tz)
 
 
@@ -51,16 +34,16 @@ def is_within_hours() -> bool:
     """Check if current time is within the allowed window."""
     now = get_local_time()
     hour = now.hour + now.minute / 60.0
-    return START_HOUR <= hour < END_HOUR
+    return settings.SCHEDULE_START_HOUR <= hour < settings.SCHEDULE_END_HOUR
 
 
 def should_skip_today() -> bool:
     """Randomly decide whether to skip today entirely (mimics human inconsistency)."""
-    should_skip = random.random() < SKIP_CHANCE
+    should_skip = random.random() < settings.SCHEDULE_SKIP_CHANCE
     if should_skip:
         notify_info(
             "🎲 Skipping today",
-            f"Random skip triggered ({SKIP_CHANCE:.0%} chance). "
+            f"Random skip triggered ({settings.SCHEDULE_SKIP_CHANCE:.0%} chance). "
             f"No actions will be taken today. This mimics human inconsistency."
         )
         logger.info("Random skip: no actions today")
@@ -69,7 +52,7 @@ def should_skip_today() -> bool:
 
 def apply_session_jitter() -> float:
     """Return a jitter offset in seconds to delay session start."""
-    jitter = random.uniform(-SESSION_JITTER_MINUTES, SESSION_JITTER_MINUTES) * 60
+    jitter = random.uniform(-settings.SCHEDULE_SESSION_JITTER, settings.SCHEDULE_SESSION_JITTER) * 60
     if jitter > 0:
         mins = int(jitter // 60)
         logger.info(f"Session jitter: delaying {mins}m")
@@ -83,27 +66,27 @@ def wait_for_window(timeout_minutes: int = 60) -> bool:
         return True
 
     now = get_local_time()
-    if now.hour >= END_HOUR:
+    if now.hour >= settings.SCHEDULE_END_HOUR:
         # Tomorrow's start hour
-        tomorrow_start = now.replace(hour=START_HOUR, minute=0, second=0, microsecond=0)
+        tomorrow_start = now.replace(hour=settings.SCHEDULE_START_HOUR, minute=0, second=0, microsecond=0)
         tomorrow_start = tomorrow_start.replace(day=now.day + 1)
     else:
         # Today's start hour
-        tomorrow_start = now.replace(hour=START_HOUR, minute=0, second=0, microsecond=0)
+        tomorrow_start = now.replace(hour=settings.SCHEDULE_START_HOUR, minute=0, second=0, microsecond=0)
 
     wait_secs = (tomorrow_start - now).total_seconds()
     timeout_secs = timeout_minutes * 60
 
     if wait_secs > timeout_secs:
         logger.warning(
-            f"Not within hours ({now.strftime('%H:%M')} {TZ_NAME}). "
+            f"Not within hours ({now.strftime('%H:%M')} {settings.SCHEDULE_TZ}). "
             f"Next window in {wait_secs / 3600:.1f}h — timeout is {timeout_minutes}m. "
             f"Skipping."
         )
         return False
 
     mins = int(wait_secs // 60)
-    logger.info(f"Outside hours. Waiting {mins}m for {START_HOUR}:00 {TZ_NAME}...")
+    logger.info(f"Outside hours. Waiting {mins}m for {settings.SCHEDULE_START_HOUR}:00 {settings.SCHEDULE_TZ}...")
     time.sleep(wait_secs)
     return True
 
@@ -115,7 +98,7 @@ def status_line() -> str:
     skip = should_skip_today()
     status = "✅" if (within and not skip) else "⏸️"
     return (
-        f"{status} {now.strftime('%H:%M')} {TZ_NAME} | "
-        f"Window: {START_HOUR}:00–{END_HOUR}:00 | "
+        f"{status} {now.strftime('%H:%M')} {settings.SCHEDULE_TZ} | "
+        f"Window: {settings.SCHEDULE_START_HOUR}:00–{settings.SCHEDULE_END_HOUR}:00 | "
         f"Active: {within} | Skip today: {skip}"
     )

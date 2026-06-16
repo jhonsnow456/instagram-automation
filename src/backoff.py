@@ -14,7 +14,8 @@ import random
 import logging
 from functools import wraps
 
-from notify import notify_error, notify_warning
+from src.notify import notify_error, notify_warning
+from src.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -168,15 +169,11 @@ def retry(
 # Action block handler
 # ---------------------------------------------------------------------------
 
-ACTION_BLOCK_PENALTY_HOURS = int(
-    __import__("os").getenv("ACTION_BLOCK_PENALTY_HOURS", "6")
-)
-
 
 def handle_action_block(error: Exception, action_name: str = ""):
     """Handle a detected action block: pause and notify."""
     classified = InstaError(error)
-    pause_hours = ACTION_BLOCK_PENALTY_HOURS + random.uniform(0, 2)
+    pause_hours = settings.ACTION_BLOCK_PENALTY_HOURS + random.uniform(0, 2)
     pause_secs = pause_hours * 3600
     until = time.time() + pause_secs
 
