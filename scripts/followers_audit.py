@@ -275,22 +275,13 @@ def main():
             # Unfollow all mode — just do it
             try:
                 print(f"  [{i}/{len(items)}] Unfollowing @{uname}... ", end="", flush=True)
-                result = cl.user_unfollow(int(uid))
-                # Verify the unfollow actually worked
-                friendship = cl.friendship(int(uid))
-                if getattr(friendship, "following", None) is False:
+                ok = cl.user_unfollow(uid)
+                if ok:
                     print("✅")
                     unfollowed += 1
                 else:
-                    # Try again with string ID as fallback
-                    cl.user_unfollow(uid)
-                    friendship2 = cl.friendship(int(uid))
-                    if getattr(friendship2, "following", None) is False:
-                        print("✅")
-                        unfollowed += 1
-                    else:
-                        print("⚠️ API said ok but still following")
-                        failed += 1
+                    print("⚠️ API returned false")
+                    failed += 1
             except Exception as e:
                 classified = InstaError(e)
                 if classified.type == "action_block":
@@ -321,22 +312,13 @@ def main():
             if action in ("y", ""):
                 try:
                     print(f"  Unfollowing @{uname}... ", end="", flush=True)
-                    result = cl.user_unfollow(int(uid))
-                    # Verify
-                    friendship = cl.friendship(int(uid))
-                    if getattr(friendship, "following", None) is False:
+                    ok = cl.user_unfollow(uid)
+                    if ok:
                         print("✅ done")
                         unfollowed += 1
                     else:
-                        # Fallback: try with string ID
-                        cl.user_unfollow(uid)
-                        friendship2 = cl.friendship(int(uid))
-                        if getattr(friendship2, "following", None) is False:
-                            print("✅ done")
-                            unfollowed += 1
-                        else:
-                            print("⚠️ still following (may need manual check)")
-                            failed += 1
+                        print("⚠️ API returned false")
+                        failed += 1
                 except Exception as e:
                     classified = InstaError(e)
                     if classified.type == "action_block":
