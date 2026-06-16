@@ -79,19 +79,28 @@ def main():
     # Ask whose account to audit
     target = input(
         f"\nAccount to audit (default: @{settings.IG_USERNAME}): "
-    ).strip()
+    ).strip().lstrip("@")
     if not target:
         target = settings.IG_USERNAME
+
+    is_own_account = target.lower() == settings.IG_USERNAME.lower()
 
     protected = load_protected_brands()
     if protected:
         logger.info(f"🛡️  Protected accounts (never unfollow): {', '.join(sorted(protected))}")
 
     # Choose what to fetch
-    logger.info("\nWhat to fetch:")
-    logger.info("  [1] Followers only")
-    logger.info("  [2] Following only")
-    logger.info("  [3] Both (compare + unfollow)")
+    if is_own_account:
+        logger.info("\nWhat to fetch:")
+        logger.info("  [1] Followers only (CSV export)")
+        logger.info("  [2] Following only (CSV export)")
+        logger.info("  [3] Both (compare + CSV + unfollow non-followers)")
+    else:
+        logger.info(f"\n📌 Auditing @{target} (not your account — CSV export only)")
+        logger.info("\nWhat to fetch:")
+        logger.info("  [1] Followers only")
+        logger.info("  [2] Following only")
+        logger.info("  [3] Both (compare + full CSV export)")
     mode = input("Choice (1/2/3): ").strip()
 
     followers = {}
@@ -160,15 +169,25 @@ def main():
         export_csv(f"{safe_target}_fans_{ts}.csv", rows, ["user_id", "username"])
 
         if not non_followers_filtered:
-            logger.info("✅ Everyone you follow also follows you back (or is protected).")
+            if is_own_account:
+                logger.info("✅ Everyone you follow also follows you back (or is protected).")
+            else:
+                logger.info(f"✅ Everyone @{target} follows also follows them back.")
             return
 
         # Show top 20 non-followers
-        logger.info(f"\n📋 First 20 non-followers:")
+        who = "you" if is_own_account else f"@{target}"
+        logger.info(f"\n📋 First 20 accounts {who} follow but don't follow back:")
         for i, (uid, uname) in enumerate(list(non_followers_filtered.items())[:20], 1):
             logger.info(f"   {i:3d}. @{uname}")
         if len(non_followers_filtered) > 20:
             logger.info(f"   ... and {len(non_followers_filtered) - 20} more")
+
+        # Unfollow is only available for own account
+        if not is_own_account:
+            logger.info(f"\nℹ️  Unfollow is only available for your own account (@{settings.IG_USERNAME}).")
+            logger.info("CSV exports are complete. Exiting.")
+            return
 
         # Ask if user wants to unfollow
         logger.info("")
@@ -231,10 +250,11 @@ def main():
         # Summary
         logger.info("\n" + "=" * 50)
         logger.info("🏁 Audit complete!")
-        logger.info(f"   🔻 Unfollowed:    {unfollowed}")
-        logger.info(f"   ⏭️  Skipped:       {skipped}")
-        logger.info(f"   ❌ Failed:        {failed}")
-        logger.info(f"   🛡️  Protected:    {protected_skipped}")
+        if is_own_account:
+            logger.info(f"   🔻 Unfollowed:    {unfollowed}")
+            logger.info(f"   ⏭️  Skipped:       {skipped}")
+            logger.info(f"   ❌ Failed:        {failed}")
+            logger.info(f"   🛡️  Protected:    {protected_skipped}")
         logger.info(f"   📁 Exports:       {EXPORT_DIR}")
         logger.info("=" * 50)
 
