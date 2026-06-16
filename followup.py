@@ -18,7 +18,6 @@ SESSION_FILE = "session.json"
 # Follow-up messages in Hinglish — polite, no pressure
 FOLLOWUP_MESSAGES = [
     "Hey! 👋 Just checking in — thanks again for liking the post. Agar food content pasand aata hai toh connect kar lena, naye gems aate rehte hain 🍛",
-    "Arre bhai, dekha tumne post like kiya tha par humse connect nahi kiya 😅 Koi baat nahi, bas bolna hai toh yahan hoon 🙏",
     "Hey! Noticed you liked our post but didn't get a chance to follow yet — no pressure at all! Just wanted to say thanks for the love 🙏✨",
 ]
 

@@ -154,77 +154,6 @@ def load_protected_brands() -> set:
         return set(line.strip().lower() for line in f if line.strip())
 
 
-def check_and_unfollow_back(cl: Client) -> int:
-    """Check if previously followed users followed back. Unfollow if not.
-    Protected brands from protected_brands.txt are NEVER unfollowed."""
-    data = db.get_all_followed()
-    if not data:
-        return 0
-
-    protected = load_protected_brands()
-    now = time.time()
-    unfollowed_count = 0
-    still_waiting = 0
-    protected_skipped = 0
-
-    for entry in data:
-        # Skip already unfollowed
-        if entry.get("unfollowed"):
-            continue
-
-        # Not time to check yet
-        if entry.get("check_after", 0) > now:
-            still_waiting += 1
-            continue
-
-        username = entry.get("username", "")
-        uid = entry.get("user_id", "")
-
-        # NEVER unfollow protected brand accounts
-        if username.lower() in protected:
-            print(f"  🛡️  @{username} is a protected brand → skipping")
-            db.update_check_after(uid, now + 7 * 86400)  # check again in a week
-            protected_skipped += 1
-            continue
-
-        try:
-            info = cl.user_info(uid)
-            followers = getattr(info, "follower_count", 0)
-
-            is_following_back = False
-            try:
-                their_following = cl.user_following(uid, amount=50)
-                my_user_id = cl.user_id_from_username(IG_USERNAME)
-                is_following_back = any(f.pk == my_user_id for f in their_following)
-            except Exception:
-                is_following_back = followers > 100
-
-            if not is_following_back:
-                print(f"  🔻 @{username} didn't follow back → unfollowing...", end=" ", flush=True)
-                try:
-                    cl.user_unfollow(uid)
-                    db.mark_unfollowed(uid)
-                    print("done")
-                    unfollowed_count += 1
-                except Exception as e:
-                    print(f"error ({e})")
-            else:
-                print(f"  ✅ @{username} followed back!")
-                db.update_check_after(uid, now + random.uniform(48, 72) * 3600)
-
-        except Exception as e:
-            print(f"  ⚠️  Could not check @{username}: {e}")
-
-    if still_waiting:
-        print(f"  ⏳ {still_waiting} users still in waiting period")
-    if protected_skipped:
-        print(f"  🛡️  {protected_skipped} protected brands kept (no unfollow)")
-    if unfollowed_count:
-        print(f"  🗑️  Unfollowed {unfollowed_count} users who didn't follow back")
-
-    return unfollowed_count
-
-
 def login(username: str, password: str) -> Client:
     """Log into Instagram, reusing session if possible."""
     cl = Client()
@@ -331,10 +260,6 @@ def main():
     print(f"❤️  Already liked: {liked_count_total} posts")
     print(f"👥 Previously followed: {followed_count_total} users")
 
-    # Check for follow-backs and unfollow who didn't reciprocate
-    print("\n🔍 Checking follow-backs from previous follows...")
-    check_and_unfollow_back(cl)
-    print()
 
     # 4. Fetch user's posts and extract hashtags
     print(f"\n⏳ Scanning your last {NUM_POSTS_TO_SCAN} posts for hashtags...")

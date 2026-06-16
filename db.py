@@ -51,6 +51,15 @@ def init():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
+            CREATE TABLE IF NOT EXISTS follow_backs (
+                user_id TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                followed_at REAL NOT NULL,
+                check_after REAL NOT NULL,
+                unfollowed INTEGER DEFAULT 0,
+                unfollowed_at REAL
+            );
+
             CREATE TABLE IF NOT EXISTS followup_attempts (
                 user_id TEXT PRIMARY KEY,
                 username TEXT NOT NULL,
@@ -170,6 +179,53 @@ def save_messaged(user_id: str, username: str):
 def count_messaged() -> int:
     with _connect() as conn:
         return conn.execute("SELECT COUNT(*) FROM messaged_users").fetchone()[0]
+
+
+
+# --- Follow-back tracking ---
+
+def save_follow_back(user_id: str, username: str):
+    """Record that we followed a follower back."""
+    with _connect() as conn:
+        conn.execute(
+            """INSERT OR IGNORE INTO follow_backs
+               (user_id, username, followed_at, check_after)
+               VALUES (?, ?, ?, ?)""",
+            (str(user_id), username, time.time(), time.time() + 3 * 86400),
+        )
+
+
+def get_all_follow_backs() -> list:
+    """Get all follow-back records."""
+    with _connect() as conn:
+        rows = conn.execute("SELECT * FROM follow_backs ORDER BY followed_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def mark_follow_back_unfollowed(user_id: str):
+    """Mark a follow-back as unfollowed (they unfollowed us)."""
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE follow_backs SET unfollowed = 1, unfollowed_at = ? WHERE user_id = ?",
+            (time.time(), str(user_id)),
+        )
+
+
+def update_follow_back_check(user_id: str, check_after: float):
+    """Update the next check time for a follow-back."""
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE follow_backs SET check_after = ? WHERE user_id = ?",
+            (check_after, str(user_id)),
+        )
+
+
+def count_follow_backs() -> int:
+    with _connect() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM follow_backs WHERE unfollowed = 0"
+        ).fetchone()[0]
+
 
 # --- Follow-up attempts ---
 
