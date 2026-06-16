@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""
+Audit followers — fetch followers/following for any account,
+compare who doesn't follow back, export as CSV, and unfollow interactively.
+
+Usage:
+    python -m scripts.followers_audit
+"""
+
+import csv
+import logging
+import os
+import sys
+from datetime import datetime
+
+from src.config import settings
+from src.login import login
+from src.utils import load_protected_brands
+from src.backoff import InstaError, handle_action_block
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[logging.StreamHandler(sys.stdout)],
+)
+logger = logging.getLogger(__name__)
+
+EXPORT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "exports")
+
+
+def fetch_all_followers(cl, username: str) -> dict:
+    """Fetch all followers as {user_id: username}."""
+    logger.info(f"📥 Fetching @{username}'s followers (this may take a while)...")
+    try:
+        followers = cl.user_followers(cl.user_id_from_username(username), amount=0)
+        return {str(uid): info.username for uid, info in followers.items()}
+    except Exception as e:
+        classified = InstaError(e)
+        if classified.type == "action_block":
+            handle_action_block(e, "fetch_followers")
+        raise
+
+
+def fetch_all_following(cl, username: str) -> dict:
+    """Fetch all users the account follows as {user_id: username}."""
+    logger.info(f"📤 Fetching who @{username} follows (this may take a while)...")
+    try:
+        following = cl.user_following(cl.user_id_from_username(username), amount=0)
+        return {str(uid): info.username for uid, info in following.items()}
+    except Exception as e:
+        classified = InstaError(e)
+        if classified.type == "action_block":
+            handle_action_block(e, "fetch_following")
+        raise
+
+
+def export_csv(filename: str, rows: list, headers: list):
+    """Export data to CSV in data/exports/."""
+    os.makedirs(EXPORT_DIR, exist_ok=True)
+    path = os.path.join(EXPORT_DIR, filename)
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(headers)
+        writer.writerows(rows)
+    logger.info(f"📁 Exported: {path} ({len(rows)} rows)")
+    return path
+
+
+def main():
+    if not all([settings.IG_USERNAME, settings.IG_PASSWORD]):
+        logger.error("❌ Missing config — check IG_USERNAME, IG_PASSWORD in .env")
+        return
+
+    try:
+        cl = login()
+    except Exception:
+        return
+
+    # Ask whose account to audit
+    target = input(
+        f"\nAccount to audit (default: @{settings.IG_USERNAME}): "
+    ).strip()
+    if not target:
+        target = settings.IG_USERNAME
+
+    protected = load_protected_brands()
+    if protected:
+        logger.info(f"🛡️  Protected accounts (never unfollow): {', '.join(sorted(protected))}")
+
+    # Choose what to fetch
+    logger.info("\nWhat to fetch:")
+    logger.info("  [1] Followers only")
+    logger.info("  [2] Following only")
+    logger.info("  [3] Both (compare + unfollow)")
+    mode = input("Choice (1/2/3): ").strip()
+
+    followers = {}
+    following = {}
+
+    try:
+        if mode in ("1", "3"):
+            followers = fetch_all_followers(cl, target)
+        if mode in ("2", "3"):
+            following = fetch_all_following(cl, target)
+    except Exception as e:
+        logger.error(f"❌ Failed to fetch data: {e}")
+        return
+
+    logger.info(f"\n📊 @{target} stats:")
+    if followers:
+        logger.info(f"   Followers: {len(followers)}")
+    if following:
+        logger.info(f"   Following: {len(following)}")
+
+    # Build export data
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    safe_target = target.replace(".", "_")
+
+    # Export followers
+    if followers:
+        rows = [[uid, uname] for uid, uname in followers.items()]
+        export_csv(f"{safe_target}_followers_{ts}.csv", rows, ["user_id", "username"])
+
+    # Export following
+    if following:
+        rows = [[uid, uname] for uid, uname in following.items()]
+        export_csv(f"{safe_target}_following_{ts}.csv", rows, ["user_id", "username"])
+
+    # If we have both, compute non-followers
+    if followers and following:
+        non_followers = {
+            uid: uname for uid, uname in following.items()
+            if uid not in followers
+        }
+        non_followers_filtered = {
+            uid: uname for uid, uname in non_followers.items()
+            if uname.lower() not in protected
+        }
+        protected_skipped = len(non_followers) - len(non_followers_filtered)
+
+        logger.info(f"\n🔻 Not following back: {len(non_followers)} accounts")
+        if protected_skipped:
+            logger.info(f"   (minus {protected_skipped} protected = {len(non_followers_filtered)} actionable)")
+
+        # Export non-followers
+        rows = [[uid, uname] for uid, uname in non_followers_filtered.items()]
+        export_csv(f"{safe_target}_non_followers_{ts}.csv", rows, ["user_id", "username"])
+
+        # Also export mutual followers (follow each other)
+        mutual = {uid: uname for uid, uname in following.items() if uid in followers}
+        rows = [[uid, uname] for uid, uname in mutual.items()]
+        export_csv(f"{safe_target}_mutual_{ts}.csv", rows, ["user_id", "username"])
+
+        # Also export followers who you don't follow back
+        not_following_back = {
+            uid: uname for uid, uname in followers.items()
+            if uid not in following
+        }
+        rows = [[uid, uname] for uid, uname in not_following_back.items()]
+        export_csv(f"{safe_target}_fans_{ts}.csv", rows, ["user_id", "username"])
+
+        if not non_followers_filtered:
+            logger.info("✅ Everyone you follow also follows you back (or is protected).")
+            return
+
+        # Show top 20 non-followers
+        logger.info(f"\n📋 First 20 non-followers:")
+        for i, (uid, uname) in enumerate(list(non_followers_filtered.items())[:20], 1):
+            logger.info(f"   {i:3d}. @{uname}")
+        if len(non_followers_filtered) > 20:
+            logger.info(f"   ... and {len(non_followers_filtered) - 20} more")
+
+        # Ask if user wants to unfollow
+        logger.info("")
+        choice = input("Unfollow these accounts one by one? (y/n/number to skip N): ").strip().lower()
+
+        if choice == "n":
+            logger.info("Exiting. No accounts unfollowed.")
+            return
+
+        skip_n = 0
+        if choice.startswith("y"):
+            skip_n = 0
+        elif choice.isdigit():
+            skip_n = int(choice)
+
+        # Interactive unfollow loop
+        items = list(non_followers_filtered.items())[skip_n:]
+        logger.info(f"\n🔄 Starting unfollow from account #{skip_n + 1}...\n")
+
+        unfollowed = 0
+        skipped = 0
+        failed = 0
+
+        for i, (uid, uname) in enumerate(items, 1):
+            logger.info(f"[{i}/{len(items)}] @{uname}")
+            action = input("  Unfollow? (y/n/skip_rest/quit): ").strip().lower()
+
+            if action in ("quit", "q"):
+                logger.info("Exiting unfollow loop.")
+                break
+
+            if action in ("skip_rest", "sr"):
+                logger.info(f"Skipping remaining {len(items) - i} accounts.")
+                skipped += len(items) - i
+                break
+
+            if action == "n":
+                logger.info(f"  ⏭️  Skipped @{uname}")
+                skipped += 1
+                continue
+
+            if action in ("y", ""):
+                try:
+                    logger.info(f"  Unfollowing @{uname}... ", end="", flush=True)
+                    cl.user_unfollow(uid)
+                    logger.info("✅ done")
+                    unfollowed += 1
+                except Exception as e:
+                    classified = InstaError(e)
+                    if classified.type == "action_block":
+                        handle_action_block(e, "unfollow")
+                        logger.info("  ⏸️  Action block — stopping.")
+                        break
+                    logger.error(f"❌ ({e})")
+                    failed += 1
+            else:
+                logger.info(f"  ⏭️  Skipped @{uname}")
+                skipped += 1
+
+        # Summary
+        logger.info("\n" + "=" * 50)
+        logger.info("🏁 Audit complete!")
+        logger.info(f"   🔻 Unfollowed:    {unfollowed}")
+        logger.info(f"   ⏭️  Skipped:       {skipped}")
+        logger.info(f"   ❌ Failed:        {failed}")
+        logger.info(f"   🛡️  Protected:    {protected_skipped}")
+        logger.info(f"   📁 Exports:       {EXPORT_DIR}")
+        logger.info("=" * 50)
+
+
+if __name__ == "__main__":
+    main()

@@ -13,7 +13,8 @@ SCRIPTS = {
     "4": ("Follow Back", "python3 -m scripts.follow_back"),
     "5": ("Follow-up", "python3 -m scripts.followup"),
     "6": ("Health Check", "python3 -m scripts.health_check"),
-    "7": ("Run ALL scripts", "ALL"),
+    "7": ("Followers Audit", "python3 -m scripts.followers_audit"),
+    "8": ("Run ALL scripts", "ALL"),
 }
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
