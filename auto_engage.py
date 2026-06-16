@@ -25,41 +25,50 @@ NUM_POSTS_TO_SCAN = 12  # How many of your posts to scan for hashtags
 MAX_NICHE_TAGS = int(os.getenv("MAX_NICHE_TAGS", "10"))  # Max hashtags to use for search
 
 # Human-like behavior settings
-LIKE_CHANCE = 0.8  # 80% chance to like a post
-COMMENT_CHANCE = 0.6  # 60% chance to comment (always after like)
-VIEW_DELAY_MIN = 3  # Min seconds "viewing" the post before acting
-VIEW_DELAY_MAX = 15  # Max seconds "viewing" the post
-ACTION_BURST_MAX = 3  # Max actions before taking a longer break
-LONG_BREAK_MIN = 10  # Min seconds for a "scrolling break"
-LONG_BREAK_MAX = 45  # Max seconds for a "scrolling break"
+LIKE_CHANCE = 0.7  # 70% chance to like (not every post)
+COMMENT_CHANCE = 0.3  # 30% chance to comment (rare, only on best posts)
+VIEW_DELAY_MIN = 5  # Min seconds "viewing" the post before acting
+VIEW_DELAY_MAX = 20  # Max seconds "viewing" the post
+ACTION_BURST_MAX = 2  # Max actions before taking a longer break
+LONG_BREAK_MIN = 30  # Min seconds for a "scrolling break"
+LONG_BREAK_MAX = 90  # Max seconds for a "scrolling break"
 
-# Catchy Hinglish comment pool
+# Natural Hinglish comments — no self-promo, varied style
+# Short, genuine reactions that look like real humans wrote them
 COMMENTS = [
-    "Yeh toh amazing hai 🔥 Must save this!",
-    "Kya content hai yaar! 👏 Really inspiring",
-    "Bahut badhiya! 🔥 Love the vibe",
-    "Love this 😍 Check out my page too, similar food content hai!",
-    "Ek number 🙌 Keep it up!",
-    "Sach mein kamaal hai 🔥🔥",
-    "Wow, yeh toh next level hai! 😄",
-    "Incredible shot! 📸 Follow bhi kar diya",
-    "Yeh dekh ke bhook lag gayi 🍛🔥",
-    "Kya baat hai! Aise hi posts drop karte raho 💪",
-    "This is gold! 🔥 Mere page pe bhi aisa hi content milta hai",
-    "Superb yaar! 👏 Must try for sure",
-    "Bahut accha laga yeh dekh ke 🙏 Great work!",
-    "Maza aa gaya dekh ke 😍 Keep going!",
-    "Yeh toh hidden gem nikala 🔥 Thanks for sharing!",
-    "Kya energy hai! 🔥 Love it",
-    "Absolutely stunning! 😄 My page pe bhi explore karo",
-    "Zabardast! 🙌 Yeh wala toh save kar liya",
-    "Love the authenticity 💯 Same vibe content on my page!",
-    "Yeh dekh ke plan bana raha hoon visit ka 🗺️🔥",
-    "Top class content! 👏 Following for more",
-    "Bhai yeh toh fire hai 🔥🔥🔥",
-    "Kya discover kiya hai! 😍 Respect",
-    "This made my day 🙏 Keep creating!",
-    "Ek dum sahi! 💯 Similar stuff on my profile too, check it out",
+    # Very short (1-4 words)
+    "Kya baat hai!",
+    "Bahut badhiya 🔥",
+    "Ek number 👌",
+    "Zabardast!",
+    "Sach mein kamaal",
+    "Bohot accha",
+    "Love this 🔥",
+    "Yeh toh solid hai",
+    "Incredible",
+    "Next level 🔥",
+
+    # Medium, natural Hinglish
+    "Yeh dekh ke bhook lag gayi 🍛",
+    "Must try this kabhi!",
+    "Kya shot hai yaar 📸",
+    "Hidden gem nikala yeh toh",
+    "Sach mein worth it lag raha hai",
+    "Yeh wala save kar liya ✨",
+    "Aise hi content drop karte raho",
+    "Bahut accha laga yeh dekh ke",
+    "Plan bana raha hoon visit ka 😄",
+    "Kya vibe hai yahan 🔥",
+    "Maza aa gaya content dekh ke",
+    "Respect for this kind of work 🙏",
+    "Yeh spot toh next level lagta hai",
+    "Bhai kya food hai 🤤",
+    "Mumbai/Pune ka best content 🔥",
+    "This is what I follow for 👏",
+    "Kya energy hai bhai 🔥",
+    "Pune ka hidden treasure yeh toh",
+    "Finally koi dikhata hai asli food scene",
+    "Aapka content always on point 👌",
 ]
 
 # India/Pune location keywords to filter relevant posts
