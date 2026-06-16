@@ -244,49 +244,39 @@ def main():
 
     # Ask if user wants to unfollow
     logger.info("")
-    choice = input("Unfollow these accounts one by one? (y/n/number to skip N): ").strip().lower()
+    logger.info("Unfollow options:")
+    logger.info("  [y] One by one (review each)")
+    logger.info("  [a] Unfollow ALL at once (no prompts)")
+    logger.info("  [n] Don't unfollow")
+    choice = input("Choice (y/a/n): ").strip().lower()
 
     if choice == "n":
         logger.info("Exiting. No accounts unfollowed.")
         return
 
+    unfollow_all = choice == "a"
+
     skip_n = 0
-    if choice.startswith("y"):
-        skip_n = 0
-    elif choice.isdigit():
+    if not unfollow_all and choice.isdigit():
         skip_n = int(choice)
 
     # Interactive unfollow loop
     items = list(non_followers_filtered.items())[skip_n:]
-    logger.info(f"\n🔄 Starting unfollow from account #{skip_n + 1}...\n")
+    logger.info(f"\n🔄 Starting unfollow from account #{skip_n + 1}...")
+    if unfollow_all:
+        logger.info("   ⚡ Unfollowing ALL without prompts\n")
 
     unfollowed = 0
     skipped = 0
     failed = 0
 
     for i, (uid, uname) in enumerate(items, 1):
-        logger.info(f"[{i}/{len(items)}] @{uname}")
-        action = input("  Unfollow? (y/n/skip_rest/quit): ").strip().lower()
-
-        if action in ("quit", "q"):
-            logger.info("Exiting unfollow loop.")
-            break
-
-        if action in ("skip_rest", "sr"):
-            logger.info(f"Skipping remaining {len(items) - i} accounts.")
-            skipped += len(items) - i
-            break
-
-        if action == "n":
-            logger.info(f"  ⏭️  Skipped @{uname}")
-            skipped += 1
-            continue
-
-        if action in ("y", ""):
+        if unfollow_all:
+            # Unfollow all mode — just do it
             try:
-                logger.info(f"  Unfollowing @{uname}... ", end="", flush=True)
+                print(f"  [{i}/{len(items)}] Unfollowing @{uname}... ", end="", flush=True)
                 cl.user_unfollow(uid)
-                logger.info("✅ done")
+                print("✅")
                 unfollowed += 1
             except Exception as e:
                 classified = InstaError(e)
@@ -294,11 +284,44 @@ def main():
                     handle_action_block(e, "unfollow")
                     logger.info("  ⏸️  Action block — stopping.")
                     break
-                logger.error(f"❌ ({e})")
+                print(f"❌ ({e})")
                 failed += 1
         else:
-            logger.info(f"  ⏭️  Skipped @{uname}")
-            skipped += 1
+            # One-by-one mode
+            logger.info(f"[{i}/{len(items)}] @{uname}")
+            action = input("  Unfollow? (y/n/skip_rest/quit): ").strip().lower()
+
+            if action in ("quit", "q"):
+                logger.info("Exiting unfollow loop.")
+                break
+
+            if action in ("skip_rest", "sr"):
+                logger.info(f"Skipping remaining {len(items) - i} accounts.")
+                skipped += len(items) - i
+                break
+
+            if action == "n":
+                logger.info(f"  ⏭️  Skipped @{uname}")
+                skipped += 1
+                continue
+
+            if action in ("y", ""):
+                try:
+                    print(f"  Unfollowing @{uname}... ", end="", flush=True)
+                    cl.user_unfollow(uid)
+                    print("✅ done")
+                    unfollowed += 1
+                except Exception as e:
+                    classified = InstaError(e)
+                    if classified.type == "action_block":
+                        handle_action_block(e, "unfollow")
+                        logger.info("  ⏸️  Action block — stopping.")
+                        break
+                    logger.error(f"❌ ({e})")
+                    failed += 1
+            else:
+                logger.info(f"  ⏭️  Skipped @{uname}")
+                skipped += 1
 
     # Summary
     logger.info("\n" + "=" * 50)
