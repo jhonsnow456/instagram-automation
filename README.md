@@ -1,17 +1,18 @@
 # Instagram Automation
 
-A suite of Python scripts for Instagram growth automation — DMs, engagement, follow-backs, and follow-ups. Built with [instagrapi](https://github.com/subzeroid/instagrapi).
+A suite of Python scripts for Instagram growth automation — DMs, engagement, follow-backs, follow-ups, and follower auditing. Built with [instagrapi](https://github.com/subzeroid/instagrapi).
 
 ## Features
 
 | Script | What It Does |
 |--------|-------------|
-| `dm_likers.py` | DM everyone who liked a specific post |
-| `dm_all_posts.py` | Pick posts from your account → DM all likers across them |
-| `auto_engage.py` | Like, comment, follow, and repost on India/Pune posts found via hashtags + Explore |
-| `follow_back.py` | Auto follow-back new followers → unfollow if they leave within 3 days |
-| `followup.py` | Send follow-up DMs to users who liked but haven't followed back (after 30 days, max 3 attempts) |
-| `health_check.py` | Verify Instagram session is alive (run via cron) |
+| `auto_engage` | Like, comment, follow, and repost on India/Pune posts found via hashtags + Explore |
+| `dm_likers` | DM everyone who liked a specific post |
+| `dm_all_posts` | Pick posts from your account → DM all likers across them |
+| `follow_back` | Auto follow-back new followers → unfollow if they leave within 3 days |
+| `followup` | Send follow-up DMs to users who liked but haven't followed back (after 30 days, max 3 attempts) |
+| `followers_audit` | Audit any account's followers/following, export CSVs, unfollow non-followers one by one |
+| `health_check` | Verify Instagram session is alive (run via cron) |
 
 ## Setup
 
@@ -85,13 +86,13 @@ ACTION_BLOCK_PENALTY_HOURS=6
 
 ### 3. Configure Skip & Protected Lists
 
-**`skip_accounts.txt`** — Accounts that should NEVER be messaged:
+**`config/skip_accounts.txt`** — Accounts that should NEVER be messaged:
 ```
 competitor_account
 fake_bot_account
 ```
 
-**`protected_brands.txt`** — Brand collabs that should NEVER be unfollowed:
+**`config/protected_brands.txt`** — Brand collabs that should NEVER be unfollowed:
 ```
 zomato
 swiggy
@@ -107,10 +108,17 @@ python main.py
 ```
 Interactive menu — pick which scripts to run. Each opens in a new terminal.
 
+### Individual Scripts
+
+All scripts live in `scripts/` and are run with:
+
+```bash
+python -m scripts.<name>
+```
+
 ### DM Post Likers (Single Post)
 ```bash
-source env/bin/activate
-python dm_likers.py
+python -m scripts.dm_likers
 ```
 - DMs everyone who liked the post in `POST_URL`
 - Tracks messaged users (no duplicate DMs)
@@ -118,7 +126,7 @@ python dm_likers.py
 
 ### DM Likers Across Multiple Posts
 ```bash
-python dm_all_posts.py
+python -m scripts.dm_all_posts
 ```
 - Lists your recent posts with like counts
 - Pick which posts to process (e.g. `1,3,5` or `all`)
@@ -127,7 +135,7 @@ python dm_all_posts.py
 
 ### Auto Engagement (Like + Comment + Follow + Repost)
 ```bash
-python auto_engage.py
+python -m scripts.auto_engage
 ```
 - Scans your posts for niche hashtags
 - Finds popular India/Pune posts via hashtags + Explore page
@@ -147,7 +155,7 @@ python auto_engage.py
 
 ### Auto Follow-Back
 ```bash
-python follow_back.py
+python -m scripts.follow_back
 ```
 - Fetches your followers and finds who you haven't followed back
 - Follows them back (up to `MAX_FOLLOW_BACKS` per run)
@@ -158,13 +166,41 @@ python follow_back.py
 
 ### Follow-Up Messages
 ```bash
-python followup.py
+python -m scripts.followup
 ```
 - Checks all messaged users who haven't followed back
 - Sends Hinglish follow-up DMs (3 different messages, cycles)
 - **Only after 30 days** since last follow-up
 - **Max 3 attempts** per user — then stops
 - 30-90s delay between follow-ups
+
+### Followers Audit + CSV Export
+```bash
+python -m scripts.followers_audit
+```
+- Audit **any** account (yours or any public account)
+- Choose what to fetch: followers, following, or both
+- **Exports CSVs** to `data/exports/`:
+
+| File | Contents |
+|------|----------|
+| `*_followers.csv` | Everyone who follows them |
+| `*_following.csv` | Everyone they follow |
+| `*_non_followers.csv` | They follow → don't follow back |
+| `*_mutual.csv` | Follow each other |
+| `*_fans.csv` | Follow them → they don't follow back |
+
+- **Interactive unfollow** — go through non-followers one by one, choose to unfollow or skip
+- Protected brands are excluded from the unfollow list
+
+### Health Check
+```bash
+python -m scripts.health_check
+```
+- Verifies Instagram session is alive
+- Tests profile fetch, explore page, and database
+- Checks session file age
+- Sends notification on failure
 
 ## Server Deployment
 
@@ -176,13 +212,13 @@ crontab -e
 
 ```cron
 # Run auto-engage every 4 hours during the day (schedule guard prevents out-of-hours runs)
-0 8,12,16,20 * * *  cd /path/to/instagram && /path/to/env/bin/python auto_engage.py >> logs/auto_engage.log 2>&1
+0 8,12,16,20 * * *  cd /path/to/instagram && /path/to/env/bin/python -m scripts.auto_engage >> logs/auto_engage.log 2>&1
 
 # Health check every 6 hours
-0 */6 * * *  cd /path/to/instagram && /path/to/env/bin/python health_check.py >> logs/health.log 2>&1
+0 */6 * * *  cd /path/to/instagram && /path/to/env/bin/python -m scripts.health_check >> logs/health.log 2>&1
 
 # Follow-back check twice daily
-0 10,18 * * *  cd /path/to/instagram && /path/to/env/bin/python follow_back.py >> logs/follow_back.log 2>&1
+0 10,18 * * *  cd /path/to/instagram && /path/to/env/bin/python -m scripts.follow_back >> logs/follow_back.log 2>&1
 ```
 
 ### Recommended Setup
@@ -191,7 +227,7 @@ crontab -e
 2. **Pin device fingerprint** — use the same session.json forever
 3. **Run during waking hours only** — configured via `SCHEDULE_START_HOUR` / `SCHEDULE_END_HOUR`
 4. **Monitor notifications** — set up email or Telegram alerts for immediate awareness of issues
-5. **Check health check logs** — run `health_check.py` every 6 hours to catch session/API issues early
+5. **Check health check logs** — run `health_check` every 6 hours to catch session/API issues early
 
 ### What Notifications You'll Receive
 
@@ -207,7 +243,7 @@ crontab -e
 
 ## Database
 
-All tracking uses SQLite (`instagram.db`):
+All tracking uses SQLite (`data/instagram.db`):
 
 | Table | Purpose |
 |-------|---------|
@@ -236,24 +272,40 @@ All tracking uses SQLite (`instagram.db`):
 ## Project Structure
 
 ```
+├── main.py                  # Interactive launcher for all scripts
 ├── .env                     # Configuration (gitignored)
 ├── .gitignore
-├── auto_engage.py           # Like + comment + follow + repost automation
-├── backoff.py               # Error classification, exponential backoff, action block handling
-├── db.py                    # SQLite database helpers
-├── dm_all_posts.py          # DM likers across multiple posts
-├── dm_likers.py             # DM likers of a single post
-├── follow_back.py           # Auto follow-back + unfollow detection
-├── followup.py              # Follow-up DMs to non-followers
-├── health_check.py          # Session/API health check (run via cron)
-├── main.py                  # Interactive launcher for all scripts
-├── notify.py                # Email + Telegram notification system
-├── ratelimit.py             # Per-hour and per-day rate limiting
-├── schedule.py              # Timezone guard and stochastic scheduling
-├── instagram.db             # SQLite database (gitignored)
-├── protected_brands.txt     # Brand collabs to protect
-├── skip_accounts.txt        # Accounts to never message
-├── session.json             # Saved Instagram session (gitignored)
+├── README.md
+│
+├── scripts/                 # Entry points (run with: python -m scripts.<name>)
+│   ├── auto_engage.py       # Like + comment + follow + repost automation
+│   ├── dm_likers.py         # DM likers of a single post
+│   ├── dm_all_posts.py      # DM likers across multiple posts
+│   ├── follow_back.py       # Auto follow-back + unfollow detection
+│   ├── followup.py          # Follow-up DMs to non-followers
+│   ├── followers_audit.py   # Audit followers, export CSV, unfollow one by one
+│   └── health_check.py      # Session/API health check (run via cron)
+│
+├── src/                     # Shared library package
+│   ├── config.py            # Centralized .env config loader (Settings class)
+│   ├── login.py             # Instagram login with session reuse + 2FA
+│   ├── db.py                # SQLite database helpers
+│   ├── utils.py             # Common helpers + path constants
+│   ├── notify.py            # Email + Telegram notification system
+│   ├── backoff.py           # Error classification, exponential backoff, action block handling
+│   ├── ratelimit.py         # Per-hour and per-day rate limiting
+│   └── schedule.py          # Timezone guard and stochastic scheduling
+│
+├── config/                  # Static config files
+│   ├── skip_accounts.txt    # Accounts to never message
+│   └── protected_brands.txt # Brand collabs to protect
+│
+├── data/                    # Runtime data (gitignored)
+│   ├── instagram.db         # SQLite database
+│   ├── session.json         # Saved Instagram session
+│   ├── exports/             # CSV exports from followers_audit
+│   └── _reposts_tmp/        # Temporary download folder for reposts
+│
 └── env/                     # Python virtual environment
 ```
 
