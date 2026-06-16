@@ -6,6 +6,7 @@ env/
 instagram.db
 instagram.db-shm
 instagram.db-wal
+_reposts_tmp/
 
 # Legacy JSON files (migrated to SQLite)
 liker_ids.json

@@ -66,6 +66,13 @@ def init():
                 attempt_count INTEGER DEFAULT 0,
                 last_attempt_at REAL DEFAULT 0
             );
+
+            CREATE TABLE IF NOT EXISTS reposted_posts (
+                media_id TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                reposted_media_id TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
 
 
@@ -265,4 +272,27 @@ def get_all_followups() -> list:
     with _connect() as conn:
         rows = conn.execute("SELECT * FROM followup_attempts").fetchall()
         return [dict(r) for r in rows]
+
+
+# --- Reposted posts ---
+
+def has_reposted(media_id: str) -> bool:
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM reposted_posts WHERE media_id = ?", (str(media_id),)
+        ).fetchone()
+        return row is not None
+
+
+def save_reposted(original_media_id: str, username: str, reposted_media_id: str = ""):
+    with _connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO reposted_posts (media_id, username, reposted_media_id) VALUES (?, ?, ?)",
+            (str(original_media_id), username, reposted_media_id),
+        )
+
+
+def count_reposted() -> int:
+    with _connect() as conn:
+        return conn.execute("SELECT COUNT(*) FROM reposted_posts").fetchone()[0]
 

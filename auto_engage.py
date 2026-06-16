@@ -16,6 +16,7 @@ IG_VERIFICATION_CODE = os.getenv("IG_VERIFICATION_CODE", "").strip()
 
 SESSION_FILE = "session.json"
 BRANDS_FILE = "protected_brands.txt"
+PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Config
 COMMENT_COUNT = int(os.getenv("COMMENT_COUNT", "15"))
@@ -28,6 +29,7 @@ MAX_NICHE_TAGS = int(os.getenv("MAX_NICHE_TAGS", "10"))
 LIKE_CHANCE = 0.7  # 70% chance to like (not every post)
 COMMENT_CHANCE = 0.3  # 30% chance to comment (rare, only on best posts)
 FOLLOW_CHANCE = 0.08  # 8% chance to follow (very rare)
+REPOST_CHANCE = 0.03  # 3% chance to repost (very rare, only high-quality posts)
 PROFILE_VISIT_CHANCE = 0.4  # 40% chance to "visit" the profile first
 VIEW_DELAY_MIN = 5  # Min seconds "viewing" the post before acting
 VIEW_DELAY_MAX = 20  # Max seconds "viewing" the post
@@ -37,6 +39,8 @@ LONG_BREAK_MAX = 90  # Max seconds for a "scrolling break"
 TYPO_CHANCE = 0.08  # 8% chance of a tiny typo in comments (humans make mistakes)
 DUO_LIKE_CHANCE = 0.2  # 20% chance to like a second post from same user if available
 MAX_FOLLOW_PER_SESSION = 2  # Hard cap: never follow more than this per run
+MAX_REPOST_PER_SESSION = 1  # Hard cap: never repost more than 1 per run
+REPOST_DIR = os.path.join(PROJECT_DIR, "_reposts_tmp")
 
 # Natural Hinglish comments — no self-promo, varied style
 COMMENTS = [
@@ -236,6 +240,91 @@ def distracted_pause():
         time.sleep(pause)
 
 
+REPOST_CREDITS = [
+    "Credit: @{username} — follow them for more 🔥",
+    "Found this gem on @{username}'s page 💎 Go check them out!",
+    "Via @{username} — absolutely love this content 🙌",
+    "Shoutout @{username} for this 📸 Original creator, show some love!",
+    "Spotted on @{username}'s profile — had to share this 🔥",
+    "From @{username} — this deserves more eyes 👀",
+    "Originally posted by the amazing @{username} ✨",
+]
+
+
+def repost_media(cl, media, username: str) -> str:
+    """Download and repost a photo/video with credit. Returns new media ID or empty string."""
+    os.makedirs(REPOST_DIR, exist_ok=True)
+
+    try:
+        # Download the media
+        caption_text = getattr(media, "caption_text", "") or ""
+        ext = "jpg"
+        media_type = getattr(media, "media_type", 1)
+
+        if media_type in (2, "video", "Video"):
+            print("downloading video... ", end="", flush=True)
+            result = cl.video_download(media.id)
+            if isinstance(result, dict):
+                video_path = result.get("filepath", "")
+            else:
+                video_path = str(result)
+            if not video_path or not os.path.exists(video_path):
+                print("failed (download error) ")
+                return ""
+            ext = "mp4"
+        else:
+            print("downloading photo... ", end="", flush=True)
+            result = cl.photo_download(media.id)
+            if isinstance(result, dict):
+                photo_path = result.get("filepath", "")
+            else:
+                photo_path = str(result)
+            if not photo_path or not os.path.exists(photo_path):
+                print("failed (download error) ")
+                return ""
+            video_path = None
+
+        # Build credit caption
+        credit_line = random.choice(REPOST_CREDITS).format(username=username)
+        repost_caption = f"{credit_line}\n\n"
+
+        # Keep original hashtags
+        original_tags = extract_hashtags(caption_text)
+        if original_tags:
+            repost_caption += " ".join(f"#{t}" for t in original_tags[:15])
+
+        # Upload the repost
+        if ext == "mp4":
+            print("uploading video repost... ", end="", flush=True)
+            new_media = cl.video_upload_to_feed(
+                video_path,
+                repost_caption,
+            )
+        else:
+            print("uploading photo repost... ", end="", flush=True)
+            new_media = cl.photo_upload_to_feed(
+                photo_path,
+                repost_caption,
+            )
+
+        # Get the new media ID
+        new_id = ""
+        if new_media:
+            new_id = str(getattr(new_media, "id", getattr(new_media, "pk", "")))
+
+        # Clean up downloaded files
+        if video_path and os.path.exists(video_path):
+            os.remove(video_path)
+        if photo_path and os.path.exists(photo_path):
+            os.remove(photo_path)
+
+        return new_id
+
+    except Exception as e:
+        print(f"failed ({type(e).__name__}: {e}) ")
+        return ""
+
+
 def main():
     if not all([IG_USERNAME, IG_PASSWORD]):
         print("❌ Missing config in .env — check IG_USERNAME, IG_PASSWORD")
@@ -397,6 +486,7 @@ def main():
     liked_count = 0
     comment_count = 0
     followed_count = 0
+    reposted_count = 0
     fail_count = 0
     action_streak = 0
 
@@ -433,6 +523,11 @@ def main():
             random.random() < FOLLOW_CHANCE
             and user_id_val not in engaged_user_ids
             and followed_count < MAX_FOLLOW_PER_SESSION
+        )
+        will_repost = (
+            random.random() < REPOST_CHANCE
+            and not db.has_reposted(media_id)
+            and reposted_count < MAX_REPOST_PER_SESSION
         )
 
         if not will_like:
@@ -488,6 +583,16 @@ def main():
                 engaged_user_ids.add(user_id_val)
                 actions.append("➕ followed")
 
+            if will_repost:
+                print(f"🔄 Reposting from @{username}... ", end="", flush=True)
+                new_media_id = repost_media(cl, info["media"], username)
+                if new_media_id:
+                    db.save_reposted(media_id, username, new_media_id)
+                    reposted_count += 1
+                    actions.append("🔄 reposted")
+                else:
+                    actions.append("🔄 repost failed")
+
             print(f"{' '.join(actions)}")
             action_streak += 1
 
@@ -516,6 +621,7 @@ def main():
     print(f"   ❤️  Liked:     {liked_count}")
     print(f"   💬 Commented: {comment_count}")
     print(f"   ➕ Followed:  {followed_count}")
+    print(f"   🔄 Reposted:  {reposted_count}")
     print(f"   ❌ Failed:    {fail_count}")
     print(f"   📁 Database: instagram.db")
     print("=" * 50)
