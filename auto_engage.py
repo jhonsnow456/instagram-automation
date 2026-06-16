@@ -1,4 +1,3 @@
-import json
 import os
 import random
 import re
@@ -7,6 +6,8 @@ import time
 from dotenv import load_dotenv
 from instagrapi import Client
 
+import db
+
 load_dotenv()
 
 IG_USERNAME = os.getenv("IG_USERNAME")
@@ -14,27 +15,31 @@ IG_PASSWORD = os.getenv("IG_PASSWORD")
 IG_VERIFICATION_CODE = os.getenv("IG_VERIFICATION_CODE", "").strip()
 
 SESSION_FILE = "session.json"
-COMMENT_LOG = "commented_posts.json"
-LIKE_LOG = "liked_posts.json"
+BRANDS_FILE = "protected_brands.txt"
 
 # Config
-COMMENT_COUNT = int(os.getenv("COMMENT_COUNT", "25"))
-COMMENT_DELAY_MIN = int(os.getenv("COMMENT_DELAY_MIN", "2"))
-COMMENT_DELAY_MAX = int(os.getenv("COMMENT_DELAY_MAX", "5"))
-NUM_POSTS_TO_SCAN = 12  # How many of your posts to scan for hashtags
-MAX_NICHE_TAGS = int(os.getenv("MAX_NICHE_TAGS", "10"))  # Max hashtags to use for search
+COMMENT_COUNT = int(os.getenv("COMMENT_COUNT", "15"))
+COMMENT_DELAY_MIN = int(os.getenv("COMMENT_DELAY_MIN", "3"))
+COMMENT_DELAY_MAX = int(os.getenv("COMMENT_DELAY_MAX", "8"))
+NUM_POSTS_TO_SCAN = 12
+MAX_NICHE_TAGS = int(os.getenv("MAX_NICHE_TAGS", "10"))
 
 # Human-like behavior settings
 LIKE_CHANCE = 0.7  # 70% chance to like (not every post)
 COMMENT_CHANCE = 0.3  # 30% chance to comment (rare, only on best posts)
+SAVE_CHANCE = 0.15  # 15% chance to save/bookmark a post
+FOLLOW_CHANCE = 0.08  # 8% chance to follow (very rare)
+PROFILE_VISIT_CHANCE = 0.4  # 40% chance to "visit" the profile first
 VIEW_DELAY_MIN = 5  # Min seconds "viewing" the post before acting
 VIEW_DELAY_MAX = 20  # Max seconds "viewing" the post
 ACTION_BURST_MAX = 2  # Max actions before taking a longer break
 LONG_BREAK_MIN = 30  # Min seconds for a "scrolling break"
 LONG_BREAK_MAX = 90  # Max seconds for a "scrolling break"
+TYPO_CHANCE = 0.08  # 8% chance of a tiny typo in comments (humans make mistakes)
+DUO_LIKE_CHANCE = 0.2  # 20% chance to like a second post from same user if available
+MAX_FOLLOW_PER_SESSION = 2  # Hard cap: never follow more than this per run
 
 # Natural Hinglish comments — no self-promo, varied style
-# Short, genuine reactions that look like real humans wrote them
 COMMENTS = [
     # Very short & punchy
     "Kya baat hai! 🔥",
@@ -55,135 +60,170 @@ COMMENTS = [
     "Yeh kaun sa hidden gem khod laya 😱",
     "Arre kya baat hai, sach mein worth it lagta hai",
     "Bookmark kar liya, baad mein visit must 📍",
-    "Aise hi content drop karo toh life ban jayegi",
     "Nahi dekhta hoon aaj kal aise content kisi ne",
     "Itne din se search kar raha tha aise place ka 🙌",
     "Yeh kaun sa vibe hai yahan, muje bhi le chalo 😭",
     "Maza aa gaya bhai, content alag level ka",
     "This kinda dedication respect karni padti hai 🙏",
-    "Lagta nahi ye Mumbai/Pune mein hai? Confirms kar",
+    "Lagta nahi ye Mumbai/Pune mein hai? Confirm kar",
     "Ab samjh aa gaya kyun yahan ka hype hai itna",
-    "Bhai kya food hai, taste toh nahi aaya par 👅",
     "Yeh channel follow karna zaroori hogaya ab toh",
     "Kya effort hai content mein, salaam 👏",
     "Pune ka asal treasure yeh nikla 💎",
     "Finally!! Koi toh dikha jo REAL food dikhata hai",
     "Aapka content consistency dekh ke inspire hota hoon",
-    
+
     # Conversational & engaging
-    "Yaar isme kya special hai? 🤔 ...oh wait, SABH KUCH",
-    "Ghar par aise banao toh wife ki fataak jayegi 😂",
-    "Mere budget ka nahi lol pero bookmark kar liya",
     "Next weekend spoilt ho gaya ab isey 😑",
     "This is the kinda content I open Instagram for 💯",
     "Tag kar diya apne saath jaane wale ko 👀",
-    "Isko influencer kyu nahi dekha pehle 😭",
+    "Aaisa influencer kyu nahi dekha pehle 😭",
     "Seriously kitna authentic hai ye page",
     "Ab tak 50 baar dekh chuka hoon, still craving 🤤",
     "Tell me I'm not the only one coming back to this",
-    
+
     # Specific & detailed
     "Yeh plating toh michelin restaurant ka level hai 🍽️",
-    "Spice levels toh thik lagti hain, notes add kar diya",
+    "Spice levels toh thik lagti hain, notes add kar liya",
     "Photography ka angle perfect hai, iska secrets kya?",
     "Portion dekhke samjh aa gaya value for money real hai",
     "Ye jab tak kholo nahi toh list incomplete hai mere",
     "Owner ka passion dikhta hai har cheez mein 👌",
     "Taste testers ho gaye hain toh bias bolo na 😄",
     "Ye video dekh ke career badal doon? (serious question)",
-    
-    # Self-deprecating & humorous
+
+    # Self-deprecating & humorous (EXPANDED)
     "Ab apne meri diet plan barbaad kar di 😤",
     "Sirf dekhne se weight bad gaya mera 💀",
     "Ghar par attempt karunga fir ghar kharab kar dunga",
     "Ye dekhne ke liye hi Instagram download kiya tha 📱",
-    "Ye comment likhte likhte mera paisa khoch ho gaya 😅",
+    
+    # New: Curiosity-driven (makes people check profile)
+    "Plot twist: Ye asal mein restaurant ka owner hai jo undercover hai 🕵️",
+    "Agar yeh account fake nikla toh mera trust issues relapse ho jayenge 💔",
+    "Isko award dena chahiye bas content ke liye",
+    "Ye account check kar raha hoon daily, addict ban gaya 🙃",
+    "Meri bandi ko pata nahi chalega ke main yahan 'research' kar raha hoon 😶",
+    "Finally found a page that doesn't scream 'help me get famous'",
+    
+    # New: Subtle FOMO + authenticity
+    "Ye sab iska hobby hai ya literally kaise time nikalta hai 😩",
+    "Follow karte time ka 'notification on' set kar diya immediately",
+    "Agar ye band ho gaya toh internet bhi unnecessary ho gaya",
+    "Everyone needs a hobby. This person chose EXCELLENCE 🎯",
+    "Trending ho gaya hota ye account agar bots nahi hote 🤖",
+    "Ye dekh ke samjh gaya ki meri life choices galat hain 😂",
+    
+    # New: Humorous observations
+    "Room bhar lo, ye content toh free hi jaroor milega 💸",
+    "Ek din isko zyada followers mile toh main apni bio mein 'woh discover kiya tha' likhunge 😌",
+    "Ye account dekh dekh ke main bhi content creator ban gaya... mentally 🧠",
+    "Kya feeling hai jab tu ek account ko notice marte ho pehle se jab baaki ko pata chale",
+    "Plot twist: Main apni next salary iska appreciation mein donate kar dunga",
+    
+    # New: Relatable with personality
+    "Mera stomach bula raha hai profile dekh ke, yeh crimes against appetite hain 😭",
+    "Tag karte time insecure ho gaya apni food photography ki wajah se 📸",
+    "Ye dekh ke apne best friend ko unfollow karna padega (no hard feelings but comparison 💀)",
+    "Honestly agar ye paid promotion nahi hai toh ye zyada wholesome hai 🥺",
+    "This is the content that makes people realise they've been scrolling for 2 hours 🕐",
 ]
 
-# India/Pune location keywords to filter relevant posts
-INDIA_KEYWORDS = {
-    # Cities
-    "pune", "mumbai", "bombay", "delhi", "bangalore", "bengaluru", "hyderabad",
-    "chennai", "kolkata", "jaipur", "ahmedabad", "surat", "lucknow", "kanpur",
-    "nagpur", "indore", "bhopal", "patna", "vadodara", "goa", "nashik",
-    "aurangabad", "kolhapur", "solapur", "thane", "noida", "gurgaon", "ghaziabad",
-    "faridabad", "kochi", "cochin", "mangalore", "mysore", "coimbatore",
-    "vizag", "visakhapatnam", "bhubaneswar", "chandigarh", "dehradun",
-    "rishikesh", "manali", "shimla", "udaipur", "jodhpur", "varanasi",
-    "agra", "amritsar", "ludhiana", "raipur", "guwahati",
-    # States/regions
-    "maharashtra", "rajasthan", "kerala", "karnataka", "tamil nadu",
-    "gujarat", "madhya pradesh", "uttar pradesh", "bihar", "west bengal",
-    "haryana", "punjab", "himachal", "uttarakhand", "goa", "odisha",
-    "telangana", "andhra", "assam", "jharkhand", "chhattisgarh",
-    "north east", "northeast",
-    # General
-    "india", "bharat", "hindustan", "desi", "indian",
-    "indian food", "street food india", "food india",
-    "maharashtrian", "marathi",
-}
+
+def make_typo(text: str) -> str:
+    """Occasionally add a tiny, natural-looking typo."""
+    if random.random() >= TYPO_CHANCE:
+        return text
+    typo_type = random.choice(["double_letter", "missing_letter", "swap"])
+    if typo_type == "double_letter" and len(text) > 3:
+        pos = random.randint(1, len(text) - 2)
+        return text[:pos] + text[pos] + text[pos:]
+    elif typo_type == "missing_letter" and len(text) > 4:
+        pos = random.randint(1, len(text) - 2)
+        return text[:pos] + text[pos + 1:]
+    elif typo_type == "swap" and len(text) > 4:
+        pos = random.randint(1, len(text) - 3)
+        return text[:pos] + text[pos + 1] + text[pos] + text[pos + 2:]
+    return text
 
 
-def is_india_post(media, username: str = "") -> bool:
-    """Check if a post is from India/Pune based on location, caption, or username."""
-    text_parts = []
-
-    # Check location name
-    location = getattr(media, "location", None)
-    if location:
-        loc_name = getattr(location, "name", "") or ""
-        loc_short = getattr(location, "short_name", "") or ""
-        text_parts.extend([loc_name.lower(), loc_short.lower()])
-
-    # Check caption
-    caption = getattr(media, "caption_text", "") or ""
-    text_parts.append(caption.lower())
-
-    # Check username
-    text_parts.append(username.lower())
-
-    combined = " ".join(text_parts)
-    return any(kw in combined for kw in INDIA_KEYWORDS)
-
-
-def load_commented() -> set:
-    """Load set of media IDs we've already commented on."""
-    if not os.path.exists(COMMENT_LOG):
+def load_protected_brands() -> set:
+    """Load brand usernames that should NEVER be unfollowed (one per line)."""
+    if not os.path.exists(BRANDS_FILE):
         return set()
-    with open(COMMENT_LOG, "r") as f:
-        data = json.load(f)
-    return set(str(x) for x in data)
+    with open(BRANDS_FILE, "r") as f:
+        return set(line.strip().lower() for line in f if line.strip())
 
 
-def save_commented(media_id: str, username: str):
-    """Append a commented post to the log file."""
-    data = []
-    if os.path.exists(COMMENT_LOG):
-        with open(COMMENT_LOG, "r") as f:
-            data = json.load(f)
-    data.append({"media_id": media_id, "username": username})
-    with open(COMMENT_LOG, "w") as f:
-        json.dump(data, f, indent=2)
+def check_and_unfollow_back(cl: Client) -> int:
+    """Check if previously followed users followed back. Unfollow if not.
+    Protected brands from protected_brands.txt are NEVER unfollowed."""
+    data = db.get_all_followed()
+    if not data:
+        return 0
 
+    protected = load_protected_brands()
+    now = time.time()
+    unfollowed_count = 0
+    still_waiting = 0
+    protected_skipped = 0
 
-def load_liked() -> set:
-    """Load set of media IDs we've already liked."""
-    if not os.path.exists(LIKE_LOG):
-        return set()
-    with open(LIKE_LOG, "r") as f:
-        data = json.load(f)
-    return set(str(x) for x in data)
+    for entry in data:
+        # Skip already unfollowed
+        if entry.get("unfollowed"):
+            continue
 
+        # Not time to check yet
+        if entry.get("check_after", 0) > now:
+            still_waiting += 1
+            continue
 
-def save_liked(media_id: str, username: str):
-    """Append a liked post to the log file."""
-    data = []
-    if os.path.exists(LIKE_LOG):
-        with open(LIKE_LOG, "r") as f:
-            data = json.load(f)
-    data.append({"media_id": media_id, "username": username})
-    with open(LIKE_LOG, "w") as f:
-        json.dump(data, f, indent=2)
+        username = entry.get("username", "")
+        uid = entry.get("user_id", "")
+
+        # NEVER unfollow protected brand accounts
+        if username.lower() in protected:
+            print(f"  🛡️  @{username} is a protected brand → skipping")
+            db.update_check_after(uid, now + 7 * 86400)  # check again in a week
+            protected_skipped += 1
+            continue
+
+        try:
+            info = cl.user_info(uid)
+            followers = getattr(info, "follower_count", 0)
+
+            is_following_back = False
+            try:
+                their_following = cl.user_following(uid, amount=50)
+                my_user_id = cl.user_id_from_username(IG_USERNAME)
+                is_following_back = any(f.pk == my_user_id for f in their_following)
+            except Exception:
+                is_following_back = followers > 100
+
+            if not is_following_back:
+                print(f"  🔻 @{username} didn't follow back → unfollowing...", end=" ", flush=True)
+                try:
+                    cl.user_unfollow(uid)
+                    db.mark_unfollowed(uid)
+                    print("done")
+                    unfollowed_count += 1
+                except Exception as e:
+                    print(f"error ({e})")
+            else:
+                print(f"  ✅ @{username} followed back!")
+                db.update_check_after(uid, now + random.uniform(48, 72) * 3600)
+
+        except Exception as e:
+            print(f"  ⚠️  Could not check @{username}: {e}")
+
+    if still_waiting:
+        print(f"  ⏳ {still_waiting} users still in waiting period")
+    if protected_skipped:
+        print(f"  🛡️  {protected_skipped} protected brands kept (no unfollow)")
+    if unfollowed_count:
+        print(f"  🗑️  Unfollowed {unfollowed_count} users who didn't follow back")
+
+    return unfollowed_count
 
 
 def login(username: str, password: str) -> Client:
@@ -216,11 +256,56 @@ def extract_hashtags(text: str) -> list:
 
 
 def pick_comment(used_recent: set) -> str:
-    """Pick a random comment, avoiding recent repeats."""
+    """Pick a random comment, avoiding recent repeats. Sometimes add a typo."""
     available = [c for c in COMMENTS if c not in used_recent]
     if not available:
-        available = COMMENTS  # fallback if pool exhausted
-    return random.choice(available)
+        available = COMMENTS
+    comment = random.choice(available)
+    return make_typo(comment)
+
+
+def is_india_post(media, username: str = "") -> bool:
+    """Check if a post is from India/Pune based on location, caption, or username."""
+    INDIA_KEYWORDS = {
+        "pune", "mumbai", "bombay", "delhi", "bangalore", "bengaluru", "hyderabad",
+        "chennai", "kolkata", "jaipur", "ahmedabad", "surat", "lucknow", "kanpur",
+        "nagpur", "indore", "bhopal", "patna", "vadodara", "goa", "nashik",
+        "aurangabad", "kolhapur", "solapur", "thane", "noida", "gurgaon", "ghaziabad",
+        "faridabad", "kochi", "cochin", "mangalore", "mysore", "coimbatore",
+        "vizag", "visakhapatnam", "bhubaneswar", "chandigarh", "dehradun",
+        "rishikesh", "manali", "shimla", "udaipur", "jodhpur", "varanasi",
+        "agra", "amritsar", "ludhiana", "raipur", "guwahati",
+        "maharashtra", "rajasthan", "kerala", "karnataka", "tamil nadu",
+        "gujarat", "madhya pradesh", "uttar pradesh", "bihar", "west bengal",
+        "haryana", "punjab", "himachal", "uttarakhand", "goa", "odisha",
+        "telangana", "andhra", "assam", "jharkhand", "chhattisgarh",
+        "north east", "northeast",
+        "india", "bharat", "hindustan", "desi", "indian",
+        "indian food", "street food india", "food india",
+        "maharashtrian", "marathi",
+    }
+    text_parts = []
+
+    location = getattr(media, "location", None)
+    if location:
+        loc_name = getattr(location, "name", "") or ""
+        loc_short = getattr(location, "short_name", "") or ""
+        text_parts.extend([loc_name.lower(), loc_short.lower()])
+
+    caption = getattr(media, "caption_text", "") or ""
+    text_parts.append(caption.lower())
+    text_parts.append(username.lower())
+
+    combined = " ".join(text_parts)
+    return any(kw in combined for kw in INDIA_KEYWORDS)
+
+
+def distracted_pause():
+    """Simulate getting distracted by a notification or message."""
+    if random.random() < 0.15:  # 15% chance
+        pause = random.uniform(15, 60)
+        print(f"  📱 Distracted for a moment ({pause:.0f}s)...", flush=True)
+        time.sleep(pause)
 
 
 def main():
@@ -228,29 +313,37 @@ def main():
         print("❌ Missing config in .env — check IG_USERNAME, IG_PASSWORD")
         return
 
-    # 1. Login
+    # 1. Init database
+    db.init()
+
+    # 2. Login
     cl = login(IG_USERNAME, IG_PASSWORD)
 
-    # 2. Get user info
+    # 3. Get user info
     user_id = cl.user_id_from_username(IG_USERNAME)
     my_user_id_str = str(user_id)
     print(f"👤 Account: @{IG_USERNAME} (ID: {user_id})")
 
-    # 3. Load already-commented and liked posts
-    already_commented = load_commented()
-    already_liked = load_liked()
-    already_done = already_commented | already_liked
-    print(f"📋 Already commented on: {len(already_commented)} posts")
-    print(f"❤️  Already liked: {len(already_liked)} posts")
+    # 4. Load logs from DB
+    commented_count = db.count_commented()
+    liked_count_total = db.count_liked()
+    followed_count_total = db.count_followed()
+    print(f"📋 Already commented on: {commented_count} posts")
+    print(f"❤️  Already liked: {liked_count_total} posts")
+    print(f"👥 Previously followed: {followed_count_total} users")
+
+    # Check for follow-backs and unfollow who didn't reciprocate
+    print("\n🔍 Checking follow-backs from previous follows...")
+    check_and_unfollow_back(cl)
+    print()
 
     # 4. Fetch user's posts and extract hashtags
-    print(f"⏳ Scanning your last {NUM_POSTS_TO_SCAN} posts for hashtags...")
+    print(f"\n⏳ Scanning your last {NUM_POSTS_TO_SCAN} posts for hashtags...")
     my_medias = cl.user_medias(user_id, amount=NUM_POSTS_TO_SCAN)
     if not my_medias:
         print("❌ No posts found on your account.")
         return
 
-    # Filter out very common/generic hashtags
     skip_tags = {"explorepage", "explore", "trending", "viral", "instagram", "instagood",
                  "photooftheday", "like", "follow", "love", "reels", "reelsinstagram",
                  "fyp", "foryou", "foryoupage"}
@@ -259,24 +352,22 @@ def main():
     for media in my_medias:
         caption = getattr(media, "caption_text", "") or ""
         tags = extract_hashtags(caption)
-        # Pick one random hashtag per post for variety
         filtered = [t for t in tags if t not in skip_tags]
         if filtered:
             picked = random.choice(filtered)
             all_hashtags.append(picked)
 
-    # Deduplicate but limit to MAX_NICHE_TAGS
     niche_hashtags = list(dict.fromkeys(all_hashtags))[:MAX_NICHE_TAGS]
 
     if not niche_hashtags:
         print("⚠️  No niche hashtags found in your posts. Exiting.")
         return
 
-    print(f"🏷️  Found {len(niche_hashtags)} niche hashtags: {', '.join(niche_hashtags[:10])}{'...' if len(niche_hashtags) > 10 else ''}")
+    print(f"🏷️  Found {len(niche_hashtags)} niche hashtags: {', '.join(niche_hashtags)}")
 
-    # 5. Collect posts to comment on from hashtags
+    # 5. Collect posts from hashtags
     print("\n🔍 Searching for popular posts via your hashtags...")
-    candidate_posts = {}  # media_id -> {username, media, source}
+    candidate_posts = {}
 
     for tag in niche_hashtags:
         try:
@@ -288,13 +379,10 @@ def main():
                 uid = str(getattr(media, "user", None) and getattr(media.user, "pk", None) or "")
                 username = getattr(media, "user", None) and getattr(media.user, "username", "") or ""
 
-                # Skip own posts
                 if uid == my_user_id_str:
                     continue
-                # Skip already commented or liked
-                if media.id in already_done:
+                if db.has_commented(media.id) or db.has_liked(media.id):
                     continue
-                # Skip non-India posts
                 if not is_india_post(media, username):
                     skipped_india += 1
                     continue
@@ -302,6 +390,7 @@ def main():
                 if media.id not in candidate_posts:
                     candidate_posts[media.id] = {
                         "username": username,
+                        "user_id": uid,
                         "media": media,
                         "source": f"#{tag}",
                     }
@@ -327,29 +416,18 @@ def main():
 
             if uid == my_user_id_str:
                 continue
-            if mid in already_done:
+            if db.has_commented(mid) or db.has_liked(mid):
                 continue
 
-            # Build a minimal media object for India check
-            media_obj = type("Media", (), {
-                "id": mid,
-                "code": media.get("code", ""),
-                "pk": mid,
-                "caption_text": "",
-                "location": None,
-            })()
+            media_obj = type("Media", (), {"id": mid, "code": media.get("code", ""), "pk": mid, "caption_text": "", "location": None})()
 
-            # Check India location via caption in the raw media dict
             caption = media.get("caption", {}) or {}
             if isinstance(caption, dict):
                 media_obj.caption_text = caption.get("text", "") or ""
 
             location = media.get("location", {}) or {}
             if isinstance(location, dict):
-                loc_obj = type("Location", (), {
-                    "name": location.get("name", ""),
-                    "short_name": location.get("short_name", ""),
-                })()
+                loc_obj = type("Location", (), {"name": location.get("name", ""), "short_name": location.get("short_name", "")})()
                 media_obj.location = loc_obj
 
             if not is_india_post(media_obj, username):
@@ -359,6 +437,7 @@ def main():
             if mid not in candidate_posts:
                 candidate_posts[mid] = {
                     "username": username,
+                    "user_id": uid,
                     "media": media_obj,
                     "source": "explore",
                 }
@@ -374,67 +453,124 @@ def main():
     print(f"\n📊 Total candidate posts: {total_candidates}")
 
     if total_candidates == 0:
-        print("✅ No new posts to comment on. Try again later with fresh content.")
+        print("✅ No new posts to engage with. Try again later.")
         return
 
     # 7. Pick posts to engage with
     to_engage = random.sample(list(candidate_posts.items()), min(COMMENT_COUNT, total_candidates))
     print(f"📝 Will engage with: {len(to_engage)} posts\n")
 
+    # Group posts by username (for duo-likes)
+    posts_by_user = {}
+    for mid, info in to_engage:
+        uid = info["user_id"]
+        if uid not in posts_by_user:
+            posts_by_user[uid] = []
+        posts_by_user[uid].append((mid, info))
+
     # 8. Human-like engagement loop
     used_recent = set()
     liked_count = 0
     comment_count = 0
-    skipped_count = 0
+    saved_count = 0
+    followed_count = 0
     fail_count = 0
     action_streak = 0
 
+    engaged_user_ids = set()  # Track users we've already followed this session
+
     for i, (media_id, info) in enumerate(to_engage, 1):
         username = info["username"]
+        user_id_val = info["user_id"]
         source = info["source"]
 
-        # Simulate "viewing" the post first (human-like delay)
+        # Sometimes visit the profile first (human-like)
+        if random.random() < PROFILE_VISIT_CHANCE:
+            print(f"[{i}/{len(to_engage)}] 🏠 Visiting @{username}'s profile... ", end="", flush=True)
+            try:
+                cl.user_info(user_id_val)
+                profile_delay = random.uniform(3, 10)
+                print(f"browsing ({profile_delay:.0f}s) ... ", end="", flush=True)
+                time.sleep(profile_delay)
+            except Exception:
+                pass  # Profile visit failed, continue anyway
+
+        # Simulate "viewing" the post
         view_delay = random.uniform(VIEW_DELAY_MIN, VIEW_DELAY_MAX)
-        print(f"[{i}/{len(to_engage)}] 👀 Viewing @{username}'s post ({source})... ", end="", flush=True)
+        print(f"👀 Viewing post ({view_delay:.0f}s)... ", end="", flush=True)
         time.sleep(view_delay)
 
-        # Decide what actions to take
+        # Random "distracted" moment
+        distracted_pause()
+
+        # Decide actions
         will_like = random.random() < LIKE_CHANCE
         will_comment = random.random() < COMMENT_CHANCE if will_like else False
+        will_save = random.random() < SAVE_CHANCE
+        will_follow = (
+            random.random() < FOLLOW_CHANCE
+            and user_id_val not in engaged_user_ids
+            and followed_count < MAX_FOLLOW_PER_SESSION
+        )
 
-        # At least do one action per post (always like if nothing chosen)
-        if not will_like:
+        # Ensure at least one action
+        if not will_like and not will_save:
             will_like = True
             will_comment = False
 
         try:
             actions = []
 
-            # Like the post
             if will_like:
                 cl.media_like(media_id)
-                save_liked(media_id, username)
+                db.save_liked(media_id, username)
                 liked_count += 1
-                actions.append("❤️ liked")
+                actions.append("❤️")
 
-            # Comment on the post (after like, naturally)
+                # Sometimes like another post from same user
+                if random.random() < DUO_LIKE_CHANCE and user_id_val in posts_by_user:
+                    other_posts = posts_by_user[user_id_val]
+                    others = [(m, info) for m, info in other_posts if m != media_id]
+                    if others:
+                        other_id, other_info = random.choice(others)
+                        print(f"❤️  Also liked another @{other_info['username']} post... ", end="", flush=True)
+                        try:
+                            cl.media_like(other_id)
+                            db.save_liked(other_id, other_info["username"])
+                            liked_count += 1
+                            actions.append("❤️×2")
+                        except Exception:
+                            pass
+
+            if will_save:
+                cl.media_save(media_id)
+                saved_count += 1
+                actions.append("🔖 saved")
+
             if will_comment:
                 comment = pick_comment(used_recent)
                 used_recent.add(comment)
                 if len(used_recent) > 5:
                     used_recent.pop()
 
-                # Small pause between like and comment (like a human typing)
                 type_delay = random.uniform(2, 6)
-                print(f"{', '.join(actions)}... typing comment... ", end="", flush=True)
+                print(f"typing... ", end="", flush=True)
                 time.sleep(type_delay)
 
                 cl.media_comment(media_id, comment)
-                save_commented(media_id, username)
+                db.save_commented(media_id, username)
                 comment_count += 1
-                actions.append(f'💬 "{comment[:35]}..."')
+                actions.append(f'💬 "{comment[:30]}..."')
 
-            print(f"✅ {', '.join(actions)}")
+            if will_follow:
+                print(f"👥 Following @{username}... ", end="", flush=True)
+                cl.user_follow(user_id_val)
+                db.save_followed(user_id_val, username, time.time() + random.uniform(24, 48) * 3600)
+                followed_count += 1
+                engaged_user_ids.add(user_id_val)
+                actions.append("➕ followed")
+
+            print(f"{' '.join(actions)}")
             action_streak += 1
 
         except Exception as e:
@@ -442,9 +578,8 @@ def main():
             fail_count += 1
             action_streak = 0
 
-        # Human-like breaks between actions
+        # Human-like breaks
         if i < len(to_engage):
-            # After a burst of actions, take a longer "scrolling break"
             if action_streak >= ACTION_BURST_MAX:
                 break_delay = random.uniform(LONG_BREAK_MIN, LONG_BREAK_MAX)
                 action_streak = 0
@@ -462,6 +597,8 @@ def main():
     print(f"🏁 Done!")
     print(f"   ❤️  Liked:     {liked_count}")
     print(f"   💬 Commented: {comment_count}")
+    print(f"   🔖 Saved:     {saved_count}")
+    print(f"   ➕ Followed:  {followed_count}")
     print(f"   ❌ Failed:    {fail_count}")
     print(f"   📁 Like log:  {LIKE_LOG}")
     print(f"   📁 Comment log: {COMMENT_LOG}")

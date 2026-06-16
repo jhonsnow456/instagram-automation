@@ -1,4 +1,3 @@
-import json
 import os
 import random
 import re
@@ -6,6 +5,8 @@ import time
 
 from dotenv import load_dotenv
 from instagrapi import Client
+
+import db
 
 load_dotenv()
 
@@ -24,7 +25,6 @@ DM_MESSAGE = (
 )
 
 SESSION_FILE = "session.json"
-LOG_FILE = "liker_ids.json"
 SKIP_FILE = "skip_accounts.txt"
 NUM_POSTS = 3  # How many recent posts to fetch
 
@@ -35,26 +35,6 @@ def load_skip_accounts() -> set:
         return set()
     with open(SKIP_FILE, "r") as f:
         return set(line.strip().lower() for line in f if line.strip())
-
-
-def load_already_messaged() -> set:
-    """Load set of user IDs we've already sent a DM to (idempotent re-runs)."""
-    if not os.path.exists(LOG_FILE):
-        return set()
-    with open(LOG_FILE, "r") as f:
-        data = json.load(f)
-    return set(str(x) for x in data)
-
-
-def save_messaged(user_id: str, username: str):
-    """Append a messaged user to the log file."""
-    data = []
-    if os.path.exists(LOG_FILE):
-        with open(LOG_FILE, "r") as f:
-            data = json.load(f)
-    data.append({"user_id": user_id, "username": username})
-    with open(LOG_FILE, "w") as f:
-        json.dump(data, f, indent=2)
 
 
 def login(username: str, password: str) -> Client:
@@ -93,6 +73,9 @@ def main():
     if not all([IG_USERNAME, IG_PASSWORD]):
         print("❌ Missing config in .env — check IG_USERNAME, IG_PASSWORD")
         return
+
+    # Init database
+    db.init()
 
     # 1. Login
     cl = login(IG_USERNAME, IG_PASSWORD)
@@ -145,9 +128,9 @@ def main():
 
     # 6. Load skip list and already-messaged
     skip_list = load_skip_accounts()
-    already_done = load_already_messaged()
+    messaged_count = db.count_messaged()
     print(f"🚫 Skip list: {len(skip_list)} accounts")
-    print(f"📋 Already messaged: {len(already_done)} users\n")
+    print(f"📋 Already messaged: {messaged_count} users\n")
 
     # 7. Process each post
     total_success = 0
@@ -171,7 +154,7 @@ def main():
 
         to_message = [
             u for u in likers
-            if str(u.pk) not in already_done and u.username.lower() not in skip_list
+            if not db.has_messaged(str(u.pk)) and u.username.lower() not in skip_list
         ]
         skipped = len(likers) - len(to_message)
         print(f"📤 Will message: {len(to_message)} (skipped {skipped})\n")
@@ -191,7 +174,7 @@ def main():
                 print(f"  [{i}/{len(to_message)}] @{username} ... ", end="", flush=True)
                 cl.direct_send(DM_MESSAGE, [int(user_id)])
                 print("✅")
-                save_messaged(user_id, username)
+                db.save_messaged(user_id, username)
                 success += 1
             except Exception as e:
                 print(f"❌ ({type(e).__name__}: {e})")
@@ -215,7 +198,7 @@ def main():
     print(f"   ✅ Success: {total_success}")
     print(f"   ❌ Failed:  {total_fail}")
     print(f"   🚫 Skipped: {total_skipped}")
-    print(f"   📁 Log: {LOG_FILE}")
+    print(f"   📁 Database: instagram.db")
     print("=" * 50)
 
 

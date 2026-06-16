@@ -1,8 +1,12 @@
 .env
 session.json
-liker_ids.json
-commented_posts.json
-liked_posts.json
 __pycache__/
 *.pyc
 env/
+instagram.db
+
+# Legacy JSON files (migrated to SQLite)
+liker_ids.json
+commented_posts.json
+liked_posts.json
+followed_users.json
