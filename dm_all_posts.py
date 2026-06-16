@@ -26,7 +26,7 @@ DM_MESSAGE = (
 
 SESSION_FILE = "session.json"
 SKIP_FILE = "skip_accounts.txt"
-NUM_POSTS = 3  # How many recent posts to fetch
+NUM_POSTS = int(os.getenv("NUM_POSTS_DM", "3"))  # How many recent posts to fetch
 
 
 def load_skip_accounts() -> set:

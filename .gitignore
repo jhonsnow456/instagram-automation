@@ -4,6 +4,8 @@ __pycache__/
 *.pyc
 env/
 instagram.db
+instagram.db-shm
+instagram.db-wal
 
 # Legacy JSON files (migrated to SQLite)
 liker_ids.json

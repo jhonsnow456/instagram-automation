@@ -21,13 +21,12 @@ BRANDS_FILE = "protected_brands.txt"
 COMMENT_COUNT = int(os.getenv("COMMENT_COUNT", "15"))
 COMMENT_DELAY_MIN = int(os.getenv("COMMENT_DELAY_MIN", "3"))
 COMMENT_DELAY_MAX = int(os.getenv("COMMENT_DELAY_MAX", "8"))
-NUM_POSTS_TO_SCAN = 12
+NUM_POSTS_TO_SCAN = int(os.getenv("NUM_POSTS_TO_SCAN", "12"))
 MAX_NICHE_TAGS = int(os.getenv("MAX_NICHE_TAGS", "10"))
 
 # Human-like behavior settings
 LIKE_CHANCE = 0.7  # 70% chance to like (not every post)
 COMMENT_CHANCE = 0.3  # 30% chance to comment (rare, only on best posts)
-SAVE_CHANCE = 0.15  # 15% chance to save/bookmark a post
 FOLLOW_CHANCE = 0.08  # 8% chance to follow (very rare)
 PROFILE_VISIT_CHANCE = 0.4  # 40% chance to "visit" the profile first
 VIEW_DELAY_MIN = 5  # Min seconds "viewing" the post before acting
@@ -472,7 +471,6 @@ def main():
     used_recent = set()
     liked_count = 0
     comment_count = 0
-    saved_count = 0
     followed_count = 0
     fail_count = 0
     action_streak = 0
@@ -506,16 +504,15 @@ def main():
         # Decide actions
         will_like = random.random() < LIKE_CHANCE
         will_comment = random.random() < COMMENT_CHANCE if will_like else False
-        will_save = random.random() < SAVE_CHANCE
         will_follow = (
             random.random() < FOLLOW_CHANCE
             and user_id_val not in engaged_user_ids
             and followed_count < MAX_FOLLOW_PER_SESSION
         )
 
-        # Ensure at least one action
-        if not will_like and not will_save:
+        if not will_like:
             will_like = True
+            will_comment = False
             will_comment = False
 
         try:
@@ -542,10 +539,6 @@ def main():
                         except Exception:
                             pass
 
-            if will_save:
-                cl.media_save(media_id)
-                saved_count += 1
-                actions.append("🔖 saved")
 
             if will_comment:
                 comment = pick_comment(used_recent)
@@ -597,11 +590,9 @@ def main():
     print(f"🏁 Done!")
     print(f"   ❤️  Liked:     {liked_count}")
     print(f"   💬 Commented: {comment_count}")
-    print(f"   🔖 Saved:     {saved_count}")
     print(f"   ➕ Followed:  {followed_count}")
     print(f"   ❌ Failed:    {fail_count}")
-    print(f"   📁 Like log:  {LIKE_LOG}")
-    print(f"   📁 Comment log: {COMMENT_LOG}")
+    print(f"   📁 Database: instagram.db")
     print("=" * 50)
 
 

@@ -50,6 +50,13 @@ def init():
                 username TEXT NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS followup_attempts (
+                user_id TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                attempt_count INTEGER DEFAULT 0,
+                last_attempt_at REAL DEFAULT 0
+            );
         """)
 
 
@@ -163,3 +170,36 @@ def save_messaged(user_id: str, username: str):
 def count_messaged() -> int:
     with _connect() as conn:
         return conn.execute("SELECT COUNT(*) FROM messaged_users").fetchone()[0]
+
+# --- Follow-up attempts ---
+
+def get_followup_attempt(user_id: str) -> dict:
+    """Get follow-up attempt info for a user."""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM followup_attempts WHERE user_id = ?", (str(user_id),)
+        ).fetchone()
+        if row:
+            return dict(row)
+        return {"user_id": str(user_id), "attempt_count": 0, "last_attempt_at": 0}
+
+
+def record_followup(user_id: str, username: str):
+    """Increment follow-up attempt count."""
+    with _connect() as conn:
+        conn.execute(
+            """INSERT INTO followup_attempts (user_id, username, attempt_count, last_attempt_at)
+               VALUES (?, ?, 1, ?)
+               ON CONFLICT(user_id) DO UPDATE SET
+                   attempt_count = attempt_count + 1,
+                   last_attempt_at = excluded.last_attempt_at""",
+            (str(user_id), username, time.time()),
+        )
+
+
+def get_all_followups() -> list:
+    """Get all followup attempt records."""
+    with _connect() as conn:
+        rows = conn.execute("SELECT * FROM followup_attempts").fetchall()
+        return [dict(r) for r in rows]
+
