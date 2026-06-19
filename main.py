@@ -14,6 +14,7 @@ Usage:
 import os
 import subprocess
 import sys
+import time
 
 # Map of script number -> (name, module)
 SCRIPTS = {
@@ -54,6 +55,7 @@ def open_in_new_terminal(module: str):
     end tell
     """
     subprocess.run(["osascript", "-e", script], check=False)
+    time.sleep(0.5)
 
 
 def main():
@@ -80,20 +82,20 @@ def main():
 
         selections = [s.strip() for s in choice.split(",") if s.strip()]
 
+        opened = []
+
         if "a" in selections:
-            # Run ALL scripts
             for key in sorted(SCRIPTS.keys()):
                 name, module = SCRIPTS[key]
                 if terminal_mode:
                     print(f"  Opening: {name}")
                     open_in_new_terminal(module)
+                    opened.append(name)
                 else:
                     print(f"\n▶️  Running: {name}")
                     print("-" * 40)
                     run_inline(module)
                     print("-" * 40)
-            if not terminal_mode:
-                print("\n✅ All scripts completed.")
         else:
             for s in selections:
                 if s not in SCRIPTS:
@@ -105,6 +107,7 @@ def main():
                 if terminal_mode:
                     print(f"  Opening: {name}")
                     open_in_new_terminal(module)
+                    opened.append(name)
                 else:
                     print(f"\n▶️  Running: {name}")
                     print("-" * 40)
@@ -112,12 +115,17 @@ def main():
                     print("-" * 40)
                     print(f"✅ {name} finished.")
 
+        if terminal_mode and opened:
+            print(f"\n✅ Opened {len(opened)} terminal(s): {', '.join(opened)}")
+
         if not terminal_mode:
             print()
             again = input("Press Enter for menu, or 'q' to quit: ").strip().lower()
             if again in ("q", "quit"):
                 print("👋 Goodbye!")
                 return
+        else:
+            time.sleep(1)
 
 
 if __name__ == "__main__":
