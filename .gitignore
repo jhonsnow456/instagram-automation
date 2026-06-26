@@ -1,12 +1,8 @@
 .env
-session.json
 __pycache__/
 *.pyc
 env/
-instagram.db
-instagram.db-shm
-instagram.db-wal
-_reposts_tmp/
+data/
 
 # Legacy JSON files (migrated to SQLite)
 liker_ids.json
