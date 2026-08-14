@@ -16,19 +16,14 @@ import csv
 import glob
 import logging
 import os
-import sys
 from datetime import datetime
 
 from src.config import settings
 from src.login import login
-from src.utils import load_protected_brands
+from src.utils import fetch_followers_set, fetch_following_set, load_protected_brands, setup_logging
 from src.backoff import InstaError, handle_action_block
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)],
-)
+setup_logging()
 logger = logging.getLogger(__name__)
 
 EXPORT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "exports")
@@ -59,32 +54,6 @@ def load_non_followers_from_csv(path: str) -> dict:
             if len(row) >= 2:
                 result[row[0]] = row[1]
     return result
-
-
-def fetch_all_followers(cl, username: str) -> dict:
-    """Fetch all followers as {user_id: username}."""
-    logger.info(f"📥 Fetching @{username}'s followers (this may take a while)...")
-    try:
-        followers = cl.user_followers(cl.user_id_from_username(username), amount=0)
-        return {str(uid): info.username for uid, info in followers.items()}
-    except Exception as e:
-        classified = InstaError(e)
-        if classified.type == "action_block":
-            handle_action_block(e, "fetch_followers")
-        raise
-
-
-def fetch_all_following(cl, username: str) -> dict:
-    """Fetch all users the account follows as {user_id: username}."""
-    logger.info(f"📤 Fetching who @{username} follows (this may take a while)...")
-    try:
-        following = cl.user_following(cl.user_id_from_username(username), amount=0)
-        return {str(uid): info.username for uid, info in following.items()}
-    except Exception as e:
-        classified = InstaError(e)
-        if classified.type == "action_block":
-            handle_action_block(e, "fetch_following")
-        raise
 
 
 def export_csv(filename: str, rows: list, headers: list):
@@ -240,9 +209,9 @@ def do_audit(cl, target: str, is_own_account: bool, protected: set):
 
         try:
             if mode in ("1", "3"):
-                followers = fetch_all_followers(cl, target)
+                followers = fetch_followers_set(cl, target)
             if mode in ("2", "3"):
-                following = fetch_all_following(cl, target)
+                following = fetch_following_set(cl, target)
         except Exception as e:
             logger.error(f"❌ Failed to fetch data: {e}")
             return False

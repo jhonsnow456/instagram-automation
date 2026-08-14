@@ -94,26 +94,6 @@ class RateLimiter:
 
         return True, "ok"
 
-    def recommended_delay(self, action_type: str, base_delay: float) -> float:
-        """Return a delay multiplier based on current rate usage."""
-        self._clean_old(action_type)
-        limits = _hourly_limits()
-        limit = limits.get(action_type, 10)
-        hourly = len(self._hourly_events[action_type])
-
-        if hourly >= limit * 0.8:
-            multiplier = 2.0 * (1 + (hourly / limit))
-            logger.warning(
-                f"Rate cooling: {action_type} at {hourly}/{limit}/hr — "
-                f"delay multiplier {multiplier:.1f}x"
-            )
-            return base_delay * multiplier
-
-        if hourly >= limit * 0.6:
-            return base_delay * 1.3
-
-        return base_delay
-
     def status(self) -> dict:
         """Return current rate limit status."""
         self._reset_daily_if_needed()
@@ -129,6 +109,11 @@ class RateLimiter:
 limiter = RateLimiter()
 
 
+# Tracks which action types have already notified about approaching their limit,
+# so we only warn once per threshold crossing instead of on every action.
+_approach_warned: set = set()
+
+
 def check_rate(action_type: str) -> bool:
     """Check if an action is allowed. Returns False if rate limited."""
     allowed, reason = limiter.can_act(action_type)
@@ -136,7 +121,11 @@ def check_rate(action_type: str) -> bool:
         logger.warning(f"Rate limited: {reason}")
         return False
     if "Approaching" in reason:
-        notify_warning("⚠️ Rate approaching limit", reason)
+        if action_type not in _approach_warned:
+            _approach_warned.add(action_type)
+            notify_warning("⚠️ Rate approaching limit", reason)
+    else:
+        _approach_warned.discard(action_type)
     return True
 
 

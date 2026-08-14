@@ -78,116 +78,96 @@ def init():
         """)
 
 
-# --- Commented posts ---
+# --- Generic helpers (table/column names are internal, never user input) ---
 
-def has_commented(media_id: str) -> bool:
+def _exists(table: str, key_col: str, key: str) -> bool:
     with _connect() as conn:
         row = conn.execute(
-            "SELECT 1 FROM commented_posts WHERE media_id = ?", (str(media_id),)
+            f"SELECT 1 FROM {table} WHERE {key_col} = ?", (str(key),)
         ).fetchone()
         return row is not None
 
 
-def save_commented(media_id: str, username: str):
+def _count(table: str, where: str = "", params: tuple = ()) -> int:
+    with _connect() as conn:
+        return conn.execute(f"SELECT COUNT(*) FROM {table} {where}", params).fetchone()[0]
+
+
+def _insert_ignore(table: str, columns: tuple, values: tuple):
+    cols = ", ".join(columns)
+    placeholders = ", ".join("?" for _ in columns)
     with _connect() as conn:
         conn.execute(
-            "INSERT OR IGNORE INTO commented_posts (media_id, username) VALUES (?, ?)",
-            (str(media_id), username),
+            f"INSERT OR IGNORE INTO {table} ({cols}) VALUES ({placeholders})",
+            values,
         )
 
 
-def count_commented() -> int:
+def _get_all(table: str, order_by: str = "") -> list:
     with _connect() as conn:
-        return conn.execute("SELECT COUNT(*) FROM commented_posts").fetchone()[0]
+        rows = conn.execute(f"SELECT * FROM {table} {order_by}").fetchall()
+        return [dict(r) for r in rows]
+
+
+def _update(table: str, set_sql: str, params: tuple):
+    with _connect() as conn:
+        conn.execute(f"UPDATE {table} SET {set_sql}", params)
+
+
+# --- Commented posts ---
+
+def has_commented(media_id: str) -> bool:
+    return _exists("commented_posts", "media_id", media_id)
+
+
+def save_commented(media_id: str, username: str):
+    _insert_ignore("commented_posts", ("media_id", "username"), (str(media_id), username))
+
+
+def count_commented() -> int:
+    return _count("commented_posts")
 
 
 # --- Liked posts ---
 
 def has_liked(media_id: str) -> bool:
-    with _connect() as conn:
-        row = conn.execute(
-            "SELECT 1 FROM liked_posts WHERE media_id = ?", (str(media_id),)
-        ).fetchone()
-        return row is not None
+    return _exists("liked_posts", "media_id", media_id)
 
 
 def save_liked(media_id: str, username: str):
-    with _connect() as conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO liked_posts (media_id, username) VALUES (?, ?)",
-            (str(media_id), username),
-        )
+    _insert_ignore("liked_posts", ("media_id", "username"), (str(media_id), username))
 
 
 def count_liked() -> int:
-    with _connect() as conn:
-        return conn.execute("SELECT COUNT(*) FROM liked_posts").fetchone()[0]
+    return _count("liked_posts")
 
 
-# --- Followed users ---
-
-def get_all_followed() -> list:
-    """Return list of dicts for all followed users."""
-    with _connect() as conn:
-        rows = conn.execute("SELECT * FROM followed_users").fetchall()
-        return [dict(r) for r in rows]
-
+# --- Followed users (engagement follows from auto_engage) ---
 
 def save_followed(user_id: str, username: str, check_after: float):
-    with _connect() as conn:
-        conn.execute(
-            """INSERT OR IGNORE INTO followed_users
-               (user_id, username, followed_at, check_after)
-               VALUES (?, ?, ?, ?)""",
-            (str(user_id), username, time.time(), check_after),
-        )
-
-
-def mark_unfollowed(user_id: str):
-    """Mark a user as unfollowed."""
-    with _connect() as conn:
-        conn.execute(
-            "UPDATE followed_users SET unfollowed = 1, unfollowed_at = ? WHERE user_id = ?",
-            (time.time(), str(user_id)),
-        )
-
-
-def update_check_after(user_id: str, check_after: float):
-    with _connect() as conn:
-        conn.execute(
-            "UPDATE followed_users SET check_after = ? WHERE user_id = ?",
-            (check_after, str(user_id)),
-        )
+    _insert_ignore(
+        "followed_users",
+        ("user_id", "username", "followed_at", "check_after"),
+        (str(user_id), username, time.time(), check_after),
+    )
 
 
 def count_followed() -> int:
-    with _connect() as conn:
-        return conn.execute(
-            "SELECT COUNT(*) FROM followed_users WHERE unfollowed = 0"
-        ).fetchone()[0]
+    return _count("followed_users", "WHERE unfollowed = 0")
 
 
-# --- Messaged users (for dm_likers.py / dm_all_posts.py) ---
+# --- Messaged users (for dm_likers.py / dm_all_posts.py / followup.py) ---
 
 def has_messaged(user_id: str) -> bool:
-    with _connect() as conn:
-        row = conn.execute(
-            "SELECT 1 FROM messaged_users WHERE user_id = ?", (str(user_id),)
-        ).fetchone()
-        return row is not None
+    return _exists("messaged_users", "user_id", user_id)
 
 
 def save_messaged(user_id: str, username: str):
-    with _connect() as conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO messaged_users (user_id, username) VALUES (?, ?)",
-            (str(user_id), username),
-        )
+    _insert_ignore("messaged_users", ("user_id", "username"), (str(user_id), username))
 
 
 def count_messaged() -> int:
-    with _connect() as conn:
-        return conn.execute("SELECT COUNT(*) FROM messaged_users").fetchone()[0]
+    return _count("messaged_users")
 
 
 def get_all_messaged_ids() -> set:
@@ -197,50 +177,52 @@ def get_all_messaged_ids() -> set:
         return set(str(r[0]) for r in rows)
 
 
+def get_all_messaged() -> list:
+    """Get all messaged users joined with follow-up attempt info.
+
+    Returns dicts with user_id, username, attempt_count, last_attempt_at.
+    Used by followup.py to decide who to send follow-up DMs to.
+    """
+    with _connect() as conn:
+        rows = conn.execute(
+            """SELECT m.user_id, m.username,
+                      COALESCE(f.attempt_count, 0) AS attempt_count,
+                      COALESCE(f.last_attempt_at, 0) AS last_attempt_at
+               FROM messaged_users m
+               LEFT JOIN followup_attempts f ON f.user_id = m.user_id
+               ORDER BY m.created_at DESC"""
+        ).fetchall()
+        return [dict(r) for r in rows]
+
 
 # --- Follow-back tracking ---
 
 def save_follow_back(user_id: str, username: str):
     """Record that we followed a follower back."""
-    with _connect() as conn:
-        conn.execute(
-            """INSERT OR IGNORE INTO follow_backs
-               (user_id, username, followed_at, check_after)
-               VALUES (?, ?, ?, ?)""",
-            (str(user_id), username, time.time(), time.time() + 3 * 86400),
-        )
+    _insert_ignore(
+        "follow_backs",
+        ("user_id", "username", "followed_at", "check_after"),
+        (str(user_id), username, time.time(), time.time() + 3 * 86400),
+    )
 
 
 def get_all_follow_backs() -> list:
     """Get all follow-back records."""
-    with _connect() as conn:
-        rows = conn.execute("SELECT * FROM follow_backs ORDER BY followed_at DESC").fetchall()
-        return [dict(r) for r in rows]
+    return _get_all("follow_backs", "ORDER BY followed_at DESC")
 
 
 def mark_follow_back_unfollowed(user_id: str):
     """Mark a follow-back as unfollowed (they unfollowed us)."""
-    with _connect() as conn:
-        conn.execute(
-            "UPDATE follow_backs SET unfollowed = 1, unfollowed_at = ? WHERE user_id = ?",
-            (time.time(), str(user_id)),
-        )
+    _update("follow_backs", "unfollowed = 1, unfollowed_at = ?", (time.time(), str(user_id)))
 
 
 def update_follow_back_check(user_id: str, check_after: float):
     """Update the next check time for a follow-back."""
-    with _connect() as conn:
-        conn.execute(
-            "UPDATE follow_backs SET check_after = ? WHERE user_id = ?",
-            (check_after, str(user_id)),
-        )
+    _update("follow_backs", "check_after = ?", (check_after, str(user_id)))
 
 
 def count_follow_backs() -> int:
-    with _connect() as conn:
-        return conn.execute(
-            "SELECT COUNT(*) FROM follow_backs WHERE unfollowed = 0"
-        ).fetchone()[0]
+    return _count("follow_backs", "WHERE unfollowed = 0")
 
 
 # --- Follow-up attempts ---
@@ -269,32 +251,20 @@ def record_followup(user_id: str, username: str):
         )
 
 
-def get_all_followups() -> list:
-    """Get all followup attempt records."""
-    with _connect() as conn:
-        rows = conn.execute("SELECT * FROM followup_attempts").fetchall()
-        return [dict(r) for r in rows]
-
-
 # --- Reposted posts ---
 
 def has_reposted(media_id: str) -> bool:
-    with _connect() as conn:
-        row = conn.execute(
-            "SELECT 1 FROM reposted_posts WHERE media_id = ?", (str(media_id),)
-        ).fetchone()
-        return row is not None
+    return _exists("reposted_posts", "media_id", media_id)
 
 
 def save_reposted(original_media_id: str, username: str, reposted_media_id: str = ""):
-    with _connect() as conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO reposted_posts (media_id, username, reposted_media_id) VALUES (?, ?, ?)",
-            (str(original_media_id), username, reposted_media_id),
-        )
+    _insert_ignore(
+        "reposted_posts",
+        ("media_id", "username", "reposted_media_id"),
+        (str(original_media_id), username, reposted_media_id),
+    )
 
 
 def count_reposted() -> int:
-    with _connect() as conn:
-        return conn.execute("SELECT COUNT(*) FROM reposted_posts").fetchone()[0]
+    return _count("reposted_posts")
 

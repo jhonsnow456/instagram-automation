@@ -23,8 +23,9 @@ Instagram growth automation bot using `instagrapi` (unofficial Instagram API). R
 │   ├── config.py               # Settings from .env (lazy properties)
 │   ├── login.py                # Instagram auth with session reuse + 2FA
 │   ├── db.py                   # SQLite CRUD helpers (one func per query)
-│   ├── utils.py                # Path constants, file loaders, text helpers
-│   ├── backoff.py              # Error classification + exponential retry
+│   ├── dms.py                  # Shared DM message + send_dms() helper (dedup/delays)
+│   ├── utils.py                # Path constants, file loaders, text helpers, fetch sets
+│   ├── backoff.py              # Error classification + action-block handling
 │   ├── ratelimit.py            # Rolling-window rate limiter (per hour/day)
 │   ├── schedule.py             # Timezone guard + stochastic scheduling
 │   └── notify.py               # Email + Telegram notifications
@@ -173,7 +174,9 @@ python -m scripts.orchestrate --loop
 - **Residential IP strongly recommended** — datacenter IPs (AWS, DO, Hetzner) get flagged. If deploying to cloud, pair with a residential proxy.
 - **Session persistence**: `data/session.json` is preserved; deleting it forces a fresh login (with potential 2FA challenge).
 - **2FA**: Must set `IG_VERIFICATION_CODE` in `.env` for headless/server mode, or the script will prompt at stdin.
-- **SQLite**: Uses WAL mode + busy timeout — safe for concurrent reads but orchestrate.py runs scripts sequentially, not truly in parallel.
+- **SQLite**: Uses WAL mode + busy timeout — safe for concurrent access. Orchestrate runs scripts as concurrent subprocesses; `dm_all_posts` runs headlessly via its `--all` flag (it has an interactive mode for manual use).
+- **Concurrent rate limiting**: each script is its own process with its own in-memory rate limiter. `auto_engage` is the only script that uses `src.ratelimit`; DM/follow scripts use their own pacing delays. Keep this in mind when tuning per-hour limits.
+- **Session file**: login is guarded by a `session.json.lock` file lock so concurrent orchestrator processes can't write the session simultaneously.
 - **Action blocks** trigger a multi-hour global pause (configurable via `ACTION_BLOCK_PENALTY_HOURS`).
 - **data/ and env/ are gitignored** — `.env` too. Never commit credentials.
 - **No tests** — this is a bot, not a library. Manual verification via health_check.py.

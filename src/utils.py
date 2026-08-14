@@ -1,13 +1,16 @@
 """
-Shared utilities — file loaders, path constants, text helpers.
+Shared utilities — file loaders, path constants, text helpers, logging setup.
 
 All paths are resolved relative to the project root.
 """
 
+import logging
 import os
 import re
+import sys
 
 from src.config import PROJECT_ROOT
+from src.backoff import InstaError, handle_action_block
 
 # ── File paths ──
 
@@ -17,6 +20,17 @@ SKIP_FILE = str(PROJECT_ROOT / "config" / "skip_accounts.txt")
 BRANDS_FILE = str(PROJECT_ROOT / "config" / "protected_brands.txt")
 REPOST_DIR = str(PROJECT_ROOT / "data" / "_reposts_tmp")
 DATA_DIR = str(PROJECT_ROOT / "data")
+
+
+# ── Logging setup ──
+
+def setup_logging(level: int = logging.INFO):
+    """Configure root logging to stdout (shared by all scripts)."""
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        handlers=[logging.StreamHandler(sys.stdout)],
+    )
 
 
 # ── File loaders ──
@@ -38,6 +52,34 @@ def load_protected_brands() -> set:
 
 
 # ── Text helpers ──
+
+def fetch_followers_set(cl, username: str) -> dict:
+    """Fetch all followers as {user_id: username}."""
+    logger = logging.getLogger(__name__)
+    logger.info(f"📥 Fetching @{username}'s followers (this may take a while)...")
+    try:
+        followers = cl.user_followers(cl.user_id_from_username(username), amount=0)
+        return {str(uid): info.username for uid, info in followers.items()}
+    except Exception as e:
+        classified = InstaError(e)
+        if classified.type == "action_block":
+            handle_action_block(e, "fetch_followers")
+        raise
+
+
+def fetch_following_set(cl, username: str) -> dict:
+    """Fetch all users the account follows as {user_id: username}."""
+    logger = logging.getLogger(__name__)
+    logger.info(f"📤 Fetching who @{username} follows (this may take a while)...")
+    try:
+        following = cl.user_following(cl.user_id_from_username(username), amount=0)
+        return {str(uid): info.username for uid, info in following.items()}
+    except Exception as e:
+        classified = InstaError(e)
+        if classified.type == "action_block":
+            handle_action_block(e, "fetch_following")
+        raise
+
 
 def truncate(text: str, length: int = 50) -> str:
     """Truncate text to max length."""

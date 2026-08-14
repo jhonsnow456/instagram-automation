@@ -12,7 +12,6 @@ Catches and classifies Instagram API errors:
 import time
 import random
 import logging
-from functools import wraps
 
 from src.notify import notify_error, notify_warning
 from src.config import settings
@@ -114,55 +113,6 @@ def wait_if_paused():
     logger.info(f"Waiting out pause: {mins}m {secs}s remaining...")
     time.sleep(remaining)
     return True
-
-
-# ---------------------------------------------------------------------------
-# Retry decorator
-# ---------------------------------------------------------------------------
-
-def retry(
-    max_retries: int = 3,
-    base_delay: float = 5,
-    max_delay: float = 120,
-    jitter: float = 0.3,
-):
-    """Retry a function with exponential backoff on transient errors.
-
-    Usage:
-        @retry(max_retries=3)
-        def like_post(media_id):
-            cl.media_like(media_id)
-    """
-    def decorator(fn):
-        @wraps(fn)
-        def wrapper(*args, **kwargs):
-            last_err = None
-            for attempt in range(1, max_retries + 1):
-                try:
-                    return fn(*args, **kwargs)
-                except Exception as e:
-                    classified = InstaError(e)
-                    last_err = e
-
-                    if classified.is_fatal():
-                        logger.error(f"Fatal error in {fn.__name__}: {e}")
-                        raise
-
-                    if classified.is_transient():
-                        delay = min(base_delay * (2 ** (attempt - 1)), max_delay)
-                        delay *= random.uniform(1 - jitter, 1 + jitter)
-                        logger.warning(
-                            f"Retry {attempt}/{max_retries} for {fn.__name__} "
-                            f"({classified.type}): {e}. Waiting {delay:.0f}s"
-                        )
-                        time.sleep(delay)
-                    else:
-                        logger.error(f"Unknown error in {fn.__name__}: {e}")
-                        raise
-
-            raise last_err
-        return wrapper
-    return decorator
 
 
 # ---------------------------------------------------------------------------

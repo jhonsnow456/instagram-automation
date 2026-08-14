@@ -13,10 +13,9 @@ Usage:
 import asyncio
 import logging
 import os
-import signal
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 logging.basicConfig(
     level=logging.INFO,
@@ -27,22 +26,22 @@ logger = logging.getLogger(__name__)
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(__file__))
 
-# Scripts to run concurrently (name, module)
+# Scripts to run concurrently (name, module, extra argv)
 TASKS = [
-    ("auto_engage", "scripts.auto_engage"),
-    ("dm_all_posts", "scripts.dm_all_posts"),
-    ("follow_back", "scripts.follow_back"),
-    ("followup", "scripts.followup"),
+    ("auto_engage", "scripts.auto_engage", ()),
+    ("dm_all_posts", "scripts.dm_all_posts", ("--all",)),
+    ("follow_back", "scripts.follow_back", ()),
+    ("followup", "scripts.followup", ()),
 ]
 
 
-async def run_task(name: str, module: str) -> dict:
+async def run_task(name: str, module: str, args: tuple = ()) -> dict:
     """Run a single script as an async subprocess."""
     start = time.time()
     logger.info(f"▶️  Starting: {name}")
 
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", module,
+        sys.executable, "-m", module, *args,
         cwd=PROJECT_DIR,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
@@ -79,7 +78,7 @@ async def run_all(loop_mode: bool = False):
         logger.info("=" * 60)
 
         # Run all tasks concurrently
-        tasks = [run_task(name, module) for name, module in TASKS]
+        tasks = [run_task(name, module, args) for name, module, args in TASKS]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
         # Report
@@ -110,7 +109,7 @@ async def run_all(loop_mode: bool = False):
         # Loop mode: wait before next round
         wait_hours = 4
         wait_secs = wait_hours * 3600
-        next_run = datetime.now().strftime("%H:%M")
+        next_run = (datetime.now() + timedelta(hours=wait_hours)).strftime("%H:%M")
         logger.info(f"\n⏳ Next round in {wait_hours}h (around {next_run})...")
         await asyncio.sleep(wait_secs)
 
@@ -121,7 +120,7 @@ def main():
     logger.info("📡 Server Orchestrator")
     logger.info(f"   Project: {PROJECT_DIR}")
     logger.info(f"   Mode: {'loop' if loop_mode else 'one-shot'}")
-    logger.info(f"   Tasks: {', '.join(n for n, _ in TASKS)}")
+    logger.info(f"   Tasks: {', '.join(n for n, _, _ in TASKS)}")
     logger.info("")
 
     try:

@@ -3,38 +3,17 @@
 
 import logging
 import random
-import sys
 import time
 
 from src.config import settings
 from src.db import init, save_follow_back, get_all_follow_backs
 from src.db import mark_follow_back_unfollowed, update_follow_back_check
 from src.login import login
-from src.utils import load_protected_brands
+from src.utils import fetch_followers_set, fetch_following_set, load_protected_brands, setup_logging
 from src.backoff import InstaError, handle_action_block
 
-UNFOLLOW_UNFOLLOWERS_DAYS = 3
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)],
-)
+setup_logging()
 logger = logging.getLogger(__name__)
-
-
-def get_followers_set(cl) -> dict:
-    """Get all followers as {user_id: username}."""
-    logger.info("📥 Fetching your followers...")
-    followers = cl.user_followers(cl.user_id_from_username(settings.IG_USERNAME), amount=0)
-    return {str(uid): info.username for uid, info in followers.items()}
-
-
-def get_following_set(cl) -> dict:
-    """Get all users you're following as {user_id: username}."""
-    logger.info("📤 Fetching who you follow...")
-    following = cl.user_following(cl.user_id_from_username(settings.IG_USERNAME), amount=0)
-    return {str(uid): info.username for uid, info in following.items()}
 
 
 def main():
@@ -49,10 +28,8 @@ def main():
     except Exception:
         return
 
-    my_user_id = cl.user_id_from_username(settings.IG_USERNAME)
-
-    followers = get_followers_set(cl)
-    following = get_following_set(cl)
+    followers = fetch_followers_set(cl, settings.IG_USERNAME)
+    following = fetch_following_set(cl, settings.IG_USERNAME)
 
     logger.info(f"\n📊 You have {len(followers)} followers, following {len(following)} accounts")
 

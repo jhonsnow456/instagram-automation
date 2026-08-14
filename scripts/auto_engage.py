@@ -12,29 +12,21 @@ Server-hardened version with:
 import logging
 import os
 import random
-import re
-import sys
 import time
-
-from instagrapi import Client
 
 from src.config import settings
 from src.db import init
 from src.db import has_commented, has_liked, has_reposted
 from src.db import save_liked, save_commented, save_followed, save_reposted
-from src.db import count_commented, count_liked, count_followed, count_reposted
+from src.db import count_commented, count_liked, count_followed
 from src.login import login
-from src.utils import REPOST_DIR, extract_hashtags as _extract_hashtags
+from src.utils import REPOST_DIR, extract_hashtags as _extract_hashtags, setup_logging
 from src import notify
 from src.backoff import InstaError, handle_action_block, handle_challenge, is_paused, wait_if_paused
 from src.ratelimit import check_rate, record_action, limiter
 from src.schedule import get_local_time, is_within_hours, should_skip_today
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)],
-)
+setup_logging()
 logger = logging.getLogger(__name__)
 
 # Human-like behavior settings
@@ -413,7 +405,14 @@ def main():
             if has_commented(mid) or has_liked(mid):
                 continue
 
-            media_obj = type("Media", (), {"id": mid, "code": media.get("code", ""), "pk": mid, "caption_text": "", "location": None})()
+            media_obj = type("Media", (), {
+                "id": mid,
+                "code": media.get("code", ""),
+                "pk": mid,
+                "media_type": media.get("media_type", 1),
+                "caption_text": "",
+                "location": None,
+            })()
 
             caption = media.get("caption", {}) or {}
             if isinstance(caption, dict):
@@ -466,7 +465,6 @@ def main():
     comment_count = 0
     followed_count = 0
     reposted_count = 0
-    fail_count = 0
     action_streak = 0
 
     engaged_user_ids = set()
@@ -591,7 +589,6 @@ def main():
         "Commented": comment_count,
         "Followed": followed_count,
         "Reposted": reposted_count,
-        "Failed": fail_count,
         "Rate limits": limiter.status(),
     }
 

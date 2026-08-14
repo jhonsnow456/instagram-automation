@@ -14,6 +14,7 @@ import smtplib
 from datetime import datetime
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from html import escape as html_escape
 
 from src.config import settings
 
@@ -24,10 +25,13 @@ logger = logging.getLogger(__name__)
 # Public API
 # ---------------------------------------------------------------------------
 
-def notify(level: str, title: str, message: str = ""):
-    """Send a notification if the level meets the threshold."""
+def notify(level: str, title: str, message: str = "", force: bool = False):
+    """Send a notification if the level meets the threshold.
+
+    force=True bypasses the NOTIFY_MIN_LEVEL threshold (used for daily summaries).
+    """
     level_num = getattr(logging, level.upper(), logging.INFO)
-    if level_num < settings.NOTIFY_MIN_LEVEL:
+    if not force and level_num < settings.NOTIFY_MIN_LEVEL:
         logger.debug(f"[{level}] {title}: {message}")
         return
 
@@ -61,7 +65,7 @@ def send_daily_summary(script: str, stats: dict):
     lines.append("")
     lines.append(f"Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 
-    notify("INFO", f"📊 Daily Summary — {script}", "\n".join(lines))
+    notify("INFO", f"📊 Daily Summary — {script}", "\n".join(lines), force=True)
 
 
 # ---------------------------------------------------------------------------
@@ -125,10 +129,12 @@ def _send_telegram(text: str):
 
 def _build_body(level: str, title: str, message: str) -> str:
     emoji = {"ERROR": "🚨", "WARNING": "⚠️", "INFO": "ℹ️", "CRITICAL": "🔴"}.get(level, "📢")
+    safe_title = html_escape(title)
+    safe_message = html_escape(message)
     return (
-        f"{emoji} <b>{title}</b>\n"
+        f"{emoji} <b>{safe_title}</b>\n"
         f"\n"
-        f"{message}\n"
+        f"{safe_message}\n"
         f"\n"
         f"<i>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</i>"
     )

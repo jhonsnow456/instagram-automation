@@ -17,6 +17,20 @@ from src.backoff import InstaError
 
 logger = logging.getLogger(__name__)
 
+try:
+    import fcntl
+except ImportError:  # non-POSIX fallback (no cross-process locking)
+    fcntl = None
+
+
+def _acquire_session_lock():
+    """Lock the session file so concurrent processes can't write it at once."""
+    lock_path = f"{SESSION_FILE}.lock"
+    lock_fd = open(lock_path, "w")
+    if fcntl:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    return lock_fd
+
 
 def login(
     username: str = "",
@@ -62,17 +76,29 @@ def login(
     if not all([username, password]):
         raise ValueError("Missing IG_USERNAME or IG_PASSWORD in .env")
 
-    # Handle 2FA
-    if not verification_code:
+    # Lock so concurrent orchestrator processes don't write session.json at once
+    lock = _acquire_session_lock()
+    try:
         try:
-            verification_code = input("🔐 Enter 2FA verification code: ").strip()
-        except (EOFError, KeyboardInterrupt):
-            raise ValueError(
-                "2FA code required but none provided. "
-                "Set IG_VERIFICATION_CODE in .env for headless mode."
-            )
+            cl.login(username, password, verification_code=verification_code)
+        except Exception as e:
+            classified = InstaError(e)
+            if classified.type != "challenge":
+                raise
+            # 2FA is required — only prompt if we don't already have a code
+            if not verification_code:
+                try:
+                    verification_code = input("🔐 Enter 2FA verification code: ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    raise ValueError(
+                        "2FA code required but none provided. "
+                        "Set IG_VERIFICATION_CODE in .env for headless mode."
+                    )
+            cl.login(username, password, verification_code=verification_code)
 
-    cl.login(username, password, verification_code=verification_code)
-    cl.dump_settings(SESSION_FILE)
+        cl.dump_settings(SESSION_FILE)
+    finally:
+        lock.close()
+
     logger.info("✅ Logged in with username/password")
     return cl

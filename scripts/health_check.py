@@ -7,20 +7,15 @@ Run via cron: 0 */6 * * *  cd /path/to/project && python -m scripts.health_check
 """
 
 import logging
-import sys
 import time
 
 from src.config import settings
 from src.db import init, count_commented, count_liked, count_followed, count_reposted
 from src.login import login
-from src.backoff import InstaError
+from src.utils import setup_logging
 from src import notify
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)],
-)
+setup_logging()
 logger = logging.getLogger(__name__)
 
 

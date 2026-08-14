@@ -3,35 +3,31 @@
 
 import logging
 import random
-import sys
 import time
 
 from src.config import settings
-from src.db import init, get_all_followups, get_followup_attempt, record_followup
+from src.db import init, get_all_messaged, get_followup_attempt, record_followup
 from src.login import login
+from src.utils import setup_logging
 from src.backoff import InstaError, handle_action_block
 
 FOLLOWUP_MESSAGES = [
     "Hey! 👋 Just checking in — thanks again for liking the post. Agar food content pasand aata hai toh connect kar lena, naye gems aate rehte hain 🍛",
     "Hey! Noticed you liked our post but didn't get a chance to follow yet — no pressure at all! Just wanted to say thanks for the love 🙏✨",
+    "Last follow-up from my side! 🙏 Agar content dekh ke pasand aaya ho toh connect kar lena — nahi toh no worries, thanks for the support ✨",
 ]
 
 MAX_FOLLOWUP_ATTEMPTS = 3
 FOLLOWUP_DELAY_DAYS = 30
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)],
-)
+setup_logging()
 logger = logging.getLogger(__name__)
 
 
-def has_followed_back(cl, user_id: str) -> bool:
+def has_followed_back(cl, user_id: str, my_user_id: int) -> bool:
     """Check if a user is following our account."""
     try:
         their_following = cl.user_following(user_id, amount=200)
-        my_user_id = cl.user_id_from_username(settings.IG_USERNAME)
         return any(f.pk == my_user_id for f in their_following)
     except Exception:
         return False
@@ -49,7 +45,9 @@ def main():
     except Exception:
         return
 
-    all_messaged = get_all_followups()
+    my_user_id = cl.user_id_from_username(settings.IG_USERNAME)
+
+    all_messaged = get_all_messaged()
     if not all_messaged:
         logger.info("✅ No messaged users to follow up with.")
         return
@@ -65,14 +63,14 @@ def main():
     not_due_yet = 0
 
     for entry in all_messaged:
-        user_id = entry.get("id") or entry.get("user_id")
+        user_id = entry.get("user_id")
         username = entry.get("username", "")
 
         if not user_id:
             continue
 
         logger.info(f"  🔍 Checking @{username}... ")
-        if has_followed_back(cl, user_id):
+        if has_followed_back(cl, user_id, my_user_id):
             logger.info("✅ following back")
             already_following += 1
             continue

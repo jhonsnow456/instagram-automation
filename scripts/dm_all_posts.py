@@ -1,32 +1,22 @@
 #!/usr/bin/env python3
-"""Pick posts from your account → DM all likers across them."""
+"""Pick posts from your account → DM all likers across them.
+
+Usage:
+    python -m scripts.dm_all_posts           # interactive post selection
+    python -m scripts.dm_all_posts --all     # headless: process all posts (orchestrator)
+"""
 
 import logging
-import random
-import re
 import sys
 
 from src.config import settings
-from src.db import init, save_messaged, get_all_messaged_ids
+from src.db import init, get_all_messaged_ids
+from src.dms import send_dms
 from src.login import login
-from src.utils import load_skip_accounts, truncate
+from src.utils import load_skip_accounts, setup_logging, truncate
 from src.backoff import InstaError, handle_action_block
 
-DM_MESSAGE = (
-    "Hey! 👋 Thanks so much for liking the post, means a lot at this stage 🙏\n"
-    "\n"
-    "Main local food spots explore karke unke posts apne page pe feature karta hoon — "
-    "agar yeh type ka content pasand hai toh follow zaroor karna, "
-    "har hafte naye hidden gems milte rehte hain 🍛\n"
-    "\n"
-    "Aur agar aapka koi favorite spot hai jo cover karna chahiye, wo zaroor batana 😄"
-)
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)],
-)
+setup_logging()
 logger = logging.getLogger(__name__)
 
 
@@ -65,19 +55,24 @@ def main():
         logger.info(f"       ❤️ {likes}  |  📝 {caption}")
         logger.info("")
 
-    logger.info("-" * 50)
-    logger.info(f"Enter post numbers to process (e.g. 1,3,5) or 'all':")
-    choice = input("> ").strip().lower()
-
-    if choice == "all":
+    headless = "--all" in sys.argv
+    if headless:
         selected = posts
+        logger.info(f"▶️  Headless mode: processing all {len(posts)} post(s)")
     else:
-        try:
-            indices = [int(x.strip()) for x in choice.split(",") if x.strip()]
-            selected = [p for p in posts if p["index"] in indices]
-        except ValueError:
-            logger.error("❌ Invalid input. Exiting.")
-            return
+        logger.info("-" * 50)
+        logger.info(f"Enter post numbers to process (e.g. 1,3,5) or 'all':")
+        choice = input("> ").strip().lower()
+
+        if choice == "all":
+            selected = posts
+        else:
+            try:
+                indices = [int(x.strip()) for x in choice.split(",") if x.strip()]
+                selected = [p for p in posts if p["index"] in indices]
+            except ValueError:
+                logger.error("❌ Invalid input. Exiting.")
+                return
 
     if not selected:
         logger.info("❌ No posts selected. Exiting.")
@@ -123,31 +118,7 @@ def main():
             total_skipped += skipped
             continue
 
-        success = 0
-        fail = 0
-
-        for i, user in enumerate(to_message, 1):
-            user_id = str(user.pk)
-            username = user.username
-            try:
-                logger.info(f"  [{i}/{len(to_message)}] @{username} ... ")
-                cl.direct_send(DM_MESSAGE, [int(user_id)])
-                logger.info("✅")
-                save_messaged(user_id, username)
-                success += 1
-            except Exception as e:
-                classified = InstaError(e)
-                if classified.type == "action_block":
-                    handle_action_block(e, "dm")
-                logger.error(f"❌ ({type(e).__name__}: {e})")
-                fail += 1
-
-            if i < len(to_message):
-                delay = random.uniform(60, 180)
-                mins = int(delay // 60)
-                secs = int(delay % 60)
-                logger.info(f"  ⏸️  Waiting {mins}m {secs}s...\n")
-
+        success, fail, _ = send_dms(cl, to_message, delay_range=(60, 180), skip_set=skip_list, already_messaged=already_messaged)
         total_success += success
         total_fail += fail
         total_skipped += skipped
