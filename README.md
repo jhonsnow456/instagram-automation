@@ -21,7 +21,7 @@ A suite of Python scripts for Instagram growth automation — DMs, engagement, f
 ```bash
 cd /Users/amanthakur/Projects/automation/instagram
 source env/bin/activate
-pip install instagrapi python-dotenv
+pip install instagrapi python-dotenv textual
 ```
 
 ### 2. Configure `.env`
@@ -101,6 +101,22 @@ brand_partner
 
 ## Usage
 
+### Terminal Control Panel (Textual TUI)
+
+```bash
+python panel.py
+```
+
+A terminal UI that replaces `main.py` as your control surface:
+
+- **Dashboard** — account/session/schedule status, DB stats, CSV export counts (auto-refreshes every 10s)
+- **Run** — launch any script as a subprocess, stream its output live, send replies to interactive scripts (`dm_all_posts`) via the input box, and stop a running script (`ctrl+x`). `followers_audit` runs headless (CSV export, no unfollow)
+- **Database** — browse the SQLite tables (pick a table, up to 500 rows, newest first)
+- **Settings** — edit `.env`, `config/skip_accounts.txt`, and `config/protected_brands.txt` in place
+
+Scripts run with the venv interpreter as isolated subprocesses, so their own rate
+limiters and schedule guards apply exactly as they do on the server.
+
 ### Quick Launcher
 
 ```bash
@@ -176,7 +192,17 @@ python -m scripts.followup
 
 ### Followers Audit + CSV Export
 ```bash
+# Interactive menu (unfollow one by one)
 python -m scripts.followers_audit
+
+# Headless — CSV exports for own account, no unfollow (safe for cron/server)
+python -m scripts.followers_audit --fetch 3 --unfollow n
+
+# Headless — audit another account (CSV only, never unfollows)
+python -m scripts.followers_audit --target someone --fetch 3
+
+# Headless — unfollow ALL non-followers of own account (dangerous, no prompts)
+python -m scripts.followers_audit --unfollow a
 ```
 - Audit **any** account (yours or any public account)
 - Choose what to fetch: followers, following, or both
@@ -191,6 +217,7 @@ python -m scripts.followers_audit
 | `*_fans.csv` | Follow them → they don't follow back |
 
 - **Interactive unfollow** — go through non-followers one by one, choose to unfollow or skip
+- **Headless flags** — `--fetch 1|2|3`, `--unfollow a|n|y`, `--start N`, `--target <username>`. When any flag is given, the script never prompts (safe for the TUI panel, cron, or the server orchestrator)
 - Protected brands are excluded from the unfollow list
 
 ### Health Check

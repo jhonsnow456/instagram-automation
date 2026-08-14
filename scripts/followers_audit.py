@@ -1,17 +1,29 @@
 #!/usr/bin/env python3
 """
 Audit followers — fetch followers/following for any account,
-compare who doesn't follow back, export as CSV, and unfollow interactively.
+compare who doesn't follow back, export as CSV, and unfollow.
 
 If a non-followers CSV already exists for the account, it loads from that
-instead of re-fetching from Instagram.
+instead of re-fetching from Instagram (interactive mode only).
 
-Server-friendly: loops back to main menu after each task.
+Interactive mode: loops back to main menu after each task.
+Headless mode (no prompts — for the TUI panel / cron / server):
+
+    python -m scripts.followers_audit --fetch 3 --unfollow n   # audit own account, CSVs only
+    python -m scripts.followers_audit --unfollow a             # audit own account + unfollow ALL non-followers
+    python -m scripts.followers_audit --target someone --fetch 2 --unfollow n  # audit another account
+
+Flags:
+    --target <username>   account to audit (default: own account)
+    --fetch 1|2|3         followers only / following only / both (default 3)
+    --unfollow a|n|y      a = unfollow all non-followers, n = none (default n), y = a in headless
+    --start N             skip the first N non-followers when unfollowing
 
 Usage:
-    python -m scripts.followers_audit
+    python -m scripts.followers_audit              # interactive menu
 """
 
+import argparse
 import csv
 import glob
 import logging
@@ -68,8 +80,18 @@ def export_csv(filename: str, rows: list, headers: list):
     return path
 
 
-def do_unfollow(cl, non_followers_filtered: dict, protected: set):
-    """Interactive or bulk unfollow loop. Returns (unfollowed, skipped, failed)."""
+def do_unfollow(cl, non_followers_filtered: dict, protected: set, choice=None, non_interactive=False, skip_n: int = 0):
+    """Unfollow non-followers.
+
+    Args:
+        choice: "a" (all), "n" (none), or None to prompt interactively.
+        non_interactive: Never call input() — safe for headless/TUI runs.
+            In this mode "y" behaves like "a".
+        skip_n: Skip the first N accounts before starting.
+
+    Returns:
+        (unfollowed, skipped, failed)
+    """
     who = "you"
     logger.info(f"\n📋 First 20 accounts {who} follow but don't follow back:")
     for i, (uid, uname) in enumerate(list(non_followers_filtered.items())[:20], 1):
@@ -78,19 +100,22 @@ def do_unfollow(cl, non_followers_filtered: dict, protected: set):
         logger.info(f"   ... and {len(non_followers_filtered) - 20} more")
 
     logger.info("")
-    logger.info("Unfollow options:")
-    logger.info("  [y] One by one (review each)")
-    logger.info("  [a] Unfollow ALL at once (no prompts)")
-    logger.info("  [n] Don't unfollow")
-    choice = input("Choice (y/a/n): ").strip().lower()
+    if choice is None:
+        logger.info("Unfollow options:")
+        logger.info("  [y] One by one (review each)")
+        logger.info("  [a] Unfollow ALL at once (no prompts)")
+        logger.info("  [n] Don't unfollow")
+        choice = input("Choice (y/a/n): ").strip().lower()
 
     if choice == "n":
         logger.info("No accounts unfollowed.")
         return 0, 0, 0
 
-    unfollow_all = choice == "a"
+    if non_interactive and choice == "y":
+        logger.info("One-by-one review isn't available headless — unfollowing ALL.")
+        choice = "a"
 
-    skip_n = 0
+    unfollow_all = choice == "a"
     if not unfollow_all and choice.isdigit():
         skip_n = int(choice)
 
@@ -122,6 +147,9 @@ def do_unfollow(cl, non_followers_filtered: dict, protected: set):
                     break
                 print(f"❌ ({e})")
                 failed += 1
+        elif non_interactive:
+            logger.info(f"  ⏭️  Skipped @{uname}")
+            skipped += 1
         else:
             logger.info(f"[{i}/{len(items)}] @{uname}")
             action = input("  Unfollow? (y/n/skip_rest/quit): ").strip().lower()
@@ -165,8 +193,15 @@ def do_unfollow(cl, non_followers_filtered: dict, protected: set):
     return unfollowed, skipped, failed
 
 
-def do_audit(cl, target: str, is_own_account: bool, protected: set):
-    """Run a single audit task. Returns True if non-followers data was produced."""
+def do_audit(cl, target: str, is_own_account: bool, protected: set, mode: str = None, use_cached: bool = None, unfollow_choice: str = None, start_n: int = 0, non_interactive: bool = False):
+    """Run a single audit task. Returns True if non-followers data was produced.
+
+    mode: "1"/"2"/"3" to skip the fetch prompt, else None to prompt.
+    use_cached: True/False to skip the cache prompt, else None to prompt.
+    unfollow_choice: "a"/"y"/"n" to skip the unfollow prompt, else None to prompt.
+    start_n: skip the first N non-followers when unfollowing.
+    non_interactive: never call input() — safe for headless/TUI runs.
+    """
     # Check if non-followers CSV already exists
     existing_csv = find_latest_export(target, "non_followers")
     non_followers_filtered = {}
@@ -178,8 +213,9 @@ def do_audit(cl, target: str, is_own_account: bool, protected: set):
         logger.info(f"   Generated {age_mins:.0f} min ago ({os.path.getsize(existing_csv) / 1024:.1f} KB)")
 
         if is_own_account:
-            use_cached = input("Use cached data? (y = skip fetch / n = re-fetch): ").strip().lower()
-            if use_cached in ("y", ""):
+            if use_cached is None:
+                use_cached = input("Use cached data? (y = skip fetch / n = re-fetch): ").strip().lower() in ("y", "")
+            if use_cached:
                 non_followers_filtered = load_non_followers_from_csv(existing_csv)
                 non_followers_filtered = {
                     uid: uname for uid, uname in non_followers_filtered.items()
@@ -202,7 +238,10 @@ def do_audit(cl, target: str, is_own_account: bool, protected: set):
             logger.info("  [1] Followers only")
             logger.info("  [2] Following only")
             logger.info("  [3] Both (compare + full CSV export)")
-        mode = input("Choice (1/2/3): ").strip()
+        if mode is None:
+            mode = input("Choice (1/2/3): ").strip()
+        else:
+            logger.info(f"  → Mode {mode}")
 
         followers = {}
         following = {}
@@ -286,7 +325,7 @@ def do_audit(cl, target: str, is_own_account: bool, protected: set):
         logger.info("CSV exports are complete.")
         return True
 
-    unfollowed, skipped, failed = do_unfollow(cl, non_followers_filtered, protected)
+    unfollowed, skipped, failed = do_unfollow(cl, non_followers_filtered, protected, choice=unfollow_choice, non_interactive=non_interactive, skip_n=start_n)
 
     logger.info("\n" + "=" * 50)
     logger.info("🏁 Audit complete!")
@@ -310,6 +349,15 @@ def print_menu():
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Followers audit for Instagram")
+    parser.add_argument("--target", type=str, default=None, help="Account to audit (default: own account)")
+    parser.add_argument("--fetch", type=str, choices=["1", "2", "3"], default=None, help="1=followers, 2=following, 3=both")
+    parser.add_argument("--unfollow", type=str, choices=["a", "n", "y"], default=None, help="a=all, n=none, y=all in headless mode")
+    parser.add_argument("--start", type=int, default=0, help="Skip first N non-followers when unfollowing")
+    args = parser.parse_args()
+
+    headless = args.target is not None or args.fetch is not None or args.unfollow is not None
+
     if not all([settings.IG_USERNAME, settings.IG_PASSWORD]):
         logger.error("❌ Missing config — check IG_USERNAME, IG_PASSWORD in .env")
         return
@@ -322,6 +370,22 @@ def main():
     protected = load_protected_brands()
     if protected:
         logger.info(f"🛡️  Protected accounts (never unfollow): {', '.join(sorted(protected))}")
+
+    if headless:
+        target = args.target or settings.IG_USERNAME
+        mode = args.fetch or "3"
+        do_audit(
+            cl,
+            target,
+            is_own_account=(target == settings.IG_USERNAME),
+            protected=protected,
+            mode=mode,
+            use_cached=False,
+            unfollow_choice=args.unfollow or "n",
+            start_n=args.start,
+            non_interactive=True,
+        )
+        return
 
     while True:
         print_menu()

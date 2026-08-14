@@ -10,6 +10,7 @@ Instagram growth automation bot using `instagrapi` (unofficial Instagram API). R
 
 ```
 ├── main.py                     # Interactive launcher (menu, not used in prod)
+├── panel.py                    # Textual terminal UI (control panel, run via python panel.py)
 ├── deploy.sh                   # Server start script (uses orchestrator)
 ├── instagram-automation.service # systemd unit file for Linux servers
 ├── config/
